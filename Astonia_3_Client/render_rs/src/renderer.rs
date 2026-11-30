@@ -286,12 +286,15 @@ pub struct WgpuRenderer {
     world_x_offset: i32,
     cam_sub_x: f32,
     cam_sub_y: f32,
+    cam_world_x: f32,
+    cam_world_y: f32,
 
     // Dynamic world lights & environment state
     frame_lights: Vec<PointLightGpu>,
     is_indoor: bool,
     is_night: bool,
     particles: ParticleSystem,
+    last_particle_time: Instant,
 
     // Per-frame batch buffers
     verts: Vec<QuadVertex>,
@@ -299,7 +302,6 @@ pub struct WgpuRenderer {
 
     // Timing, popups, FPS & RPG session telemetry
     start_time: Instant,
-    last_frame_time: Instant,
     popups: Vec<Popup>,
     cur_fps: f32,
     fps_frames: u32,
@@ -650,14 +652,16 @@ impl WgpuRenderer {
             world_x_offset: 0,
             cam_sub_x: 0.0,
             cam_sub_y: 0.0,
+            cam_world_x: 0.0,
+            cam_world_y: 0.0,
             frame_lights: Vec::with_capacity(MAX_POINT_LIGHTS),
             is_indoor: false,
             is_night: false,
             particles: ParticleSystem::new(220),
+            last_particle_time: now,
             verts: Vec::with_capacity(16384),
             batches: Vec::with_capacity(2048),
             start_time: now,
-            last_frame_time: now,
             popups,
             cur_fps: 0.0,
             fps_frames: 0,
@@ -1079,6 +1083,21 @@ impl WgpuRenderer {
         self.in_world_pass = true;
         self.world_x_offset = x_offset;
         self.frame_lights.clear();
+
+        // Advance world-anchored GPU particle simulation right before rendering world sprites
+        let now_inst = Instant::now();
+        let dt = now_inst.duration_since(self.last_particle_time).as_secs_f32();
+        self.last_particle_time = now_inst;
+        self.particles.update(
+            dt,
+            self.cam_world_x,
+            self.cam_world_y,
+            self.log_w as f32,
+            self.log_h as f32,
+            self.is_indoor,
+            self.is_night,
+            self.tuning.particles_enabled,
+        );
     }
 
     pub fn end_world_pass(&mut self) {
@@ -1090,6 +1109,11 @@ impl WgpuRenderer {
     pub fn set_cam_subpixel(&mut self, fx: f32, fy: f32) {
         self.cam_sub_x = fx;
         self.cam_sub_y = fy;
+    }
+
+    pub fn set_cam_world_pos(&mut self, wx: f32, wy: f32) {
+        self.cam_world_x = wx;
+        self.cam_world_y = wy;
     }
 
     pub fn set_environment(&mut self, indoor: bool, hour: i32) {
@@ -1144,8 +1168,11 @@ impl WgpuRenderer {
     }
 
     pub fn spawn_particles(&mut self, scrx: f32, scry: f32, x_offset: i32, r: f32, g: f32, b: f32, count: usize) {
-        self.particles
-            .spawn_burst(scrx + x_offset as f32, scry, r, g, b, count, 55.0);
+        let piv_x = self.zoom_pivot_x();
+        let piv_y = self.zoom_pivot_y();
+        let wx = (scrx + x_offset as f32 + self.cam_sub_x) - piv_x + self.cam_world_x;
+        let wy = (scry + self.cam_sub_y) - piv_y + self.cam_world_y;
+        self.particles.spawn_burst(wx, wy, r, g, b, count, 55.0);
     }
 
     pub fn draw_shadow(
@@ -1191,22 +1218,37 @@ impl WgpuRenderer {
 
     fn emit_particles(&mut self) {
         let sc = self.full_viewport_scissor();
+        let piv_x = self.zoom_pivot_x();
+        let piv_y = self.zoom_pivot_y();
+        let cam_wx = self.cam_world_x;
+        let cam_wy = self.cam_world_y;
+        let z = unsafe { crate::hd_zoom };
+        let log_w = self.log_w as f32;
+        let log_h = self.log_h as f32;
+
         let active: Vec<(f32, f32, f32, [f32; 4], f32)> = self
             .particles
             .particles
             .iter()
             .filter(|p| p.active)
-            .map(|p| {
+            .filter_map(|p| {
+                // Project world-anchored particle to zoomed logical viewport coordinates
+                let lx = piv_x + (p.wx - cam_wx) * z;
+                let ly = piv_y + (p.wy - cam_wy) * z;
+                let sz = p.size * z;
+                if lx + sz < 0.0 || lx - sz > log_w || ly + sz < 0.0 || ly - sz > log_h {
+                    return None;
+                }
                 let frac = p.age / p.life.max(0.01);
                 let fade = (frac * 5.0).min(1.0) * ((1.0 - frac) * 3.0).min(1.0);
                 let twinkle = 0.72 + 0.28 * (p.age * 5.5 + p.phase).sin();
-                (
-                    p.x,
-                    p.y,
-                    p.size,
+                Some((
+                    lx,
+                    ly,
+                    sz,
                     [p.r, p.g, p.b, p.alpha * fade * twinkle],
                     p.emissive,
-                )
+                ))
             })
             .collect();
 
@@ -2424,20 +2466,6 @@ impl WgpuRenderer {
     }
 
     pub unsafe fn present(&mut self) {
-        let now_inst = Instant::now();
-        let dt = now_inst.duration_since(self.last_frame_time).as_secs_f32();
-        self.last_frame_time = now_inst;
-
-        // Advance GPU particle simulation
-        self.particles.update(
-            dt,
-            self.log_w as f32,
-            self.log_h as f32,
-            self.is_indoor,
-            self.is_night,
-            self.tuning.particles_enabled,
-        );
-
         self.update_fps();
         self.render_popups_and_overlay();
 

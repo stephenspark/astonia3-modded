@@ -156,6 +156,15 @@ pub extern "C" fn hd_set_cam_subpixel(fx: f32, fy: f32) {
 }
 
 #[no_mangle]
+pub extern "C" fn hd_set_cam_world_pos(wx: f32, wy: f32) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.set_cam_world_pos(wx, wy);
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn hd_set_environment(indoor: i32, hour: i32) {
     if let Ok(mut guard) = ren_cell().lock() {
         if let Some(r) = guard.as_mut() {

@@ -27,6 +27,7 @@ void hd_set_viewport(int x, int y, int w, int h, int log_w, int log_h);
 void hd_begin_world_pass(int x_offset);
 void hd_end_world_pass(void);
 void hd_set_cam_subpixel(float fx, float fy);
+void hd_set_cam_world_pos(float wx, float wy);
 void hd_set_environment(int indoor, int hour);
 void hd_record_rpg_gain(int exp_delta, int gold_delta);
 void hd_add_light(float scrx, float scry, int x_offset, float radius,

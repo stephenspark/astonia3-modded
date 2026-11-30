@@ -979,11 +979,6 @@ static void display_game_spells(void)
         float alpha;
 
 	start=GetTickCount();
-	{
-		extern int x_offset;
-		/* Subtle warm personal lantern aura around player */
-		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
-	}
 
         for (i=0; i<maxquick; i++) {
 
@@ -1520,11 +1515,6 @@ void display_game_map(struct map *cmap)
         int heightadd;
 
 	start=GetTickCount();
-	{
-		extern int x_offset;
-		/* Subtle warm personal lantern aura around player */
-		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
-	}
 
         for (i=0; i<maxquick; i++) {
 

@@ -2187,6 +2187,7 @@ static void set_cmd_states(void)
 		extern float hd_plr_fxadd, hd_plr_fyadd;
 		int cmn = mapmn(MAPDX/2, MAPDY/2);
 		hd_set_cam_subpixel(-(hd_plr_fxadd - (float)map[cmn].xadd), -(hd_plr_fyadd - (float)map[cmn].yadd));
+		hd_set_cam_world_pos((float)(originx - originy) * 20.0f + hd_plr_fxadd, (float)(originx + originy) * 10.0f + hd_plr_fyadd);
 	}
 
         // update

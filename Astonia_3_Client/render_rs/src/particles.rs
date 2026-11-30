@@ -4,9 +4,9 @@
 #[derive(Copy, Clone)]
 pub struct Particle {
     pub active: bool,
-    pub x: f32,      // logical world-viewport coordinates (0..log_w)
-    pub y: f32,      // logical world-viewport coordinates (0..log_h)
-    pub vx: f32,     // logical px / sec
+    pub wx: f32,     // world-space isometric pixel X (anchored to the map, not the screen!)
+    pub wy: f32,     // world-space isometric pixel Y
+    pub vx: f32,     // world px / sec
     pub vy: f32,
     pub size: f32,   // radius in logical px
     pub age: f32,
@@ -23,8 +23,8 @@ impl Default for Particle {
     fn default() -> Self {
         Self {
             active: false,
-            x: 0.0,
-            y: 0.0,
+            wx: 0.0,
+            wy: 0.0,
             vx: 0.0,
             vy: 0.0,
             size: 2.0,
@@ -78,8 +78,8 @@ impl ParticleSystem {
 
     pub fn spawn_burst(
         &mut self,
-        x: f32,
-        y: f32,
+        wx: f32,
+        wy: f32,
         r: f32,
         g: f32,
         b: f32,
@@ -95,8 +95,8 @@ impl ParticleSystem {
             if let Some(p) = self.alloc_slot() {
                 *p = Particle {
                     active: true,
-                    x,
-                    y,
+                    wx,
+                    wy,
                     vx: ang.cos() * spd,
                     vy: ang.sin() * spd - 14.0,
                     size,
@@ -113,31 +113,47 @@ impl ParticleSystem {
         }
     }
 
-    pub fn update(&mut self, dt: f32, log_w: f32, log_h: f32, is_indoor: bool, is_night: bool, enabled: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        dt: f32,
+        cam_wx: f32,
+        cam_wy: f32,
+        log_w: f32,
+        log_h: f32,
+        is_indoor: bool,
+        is_night: bool,
+        enabled: bool,
+    ) {
         let dt = dt.clamp(0.0, 0.1);
+        let cull_rx = log_w * 0.85;
+        let cull_ry = log_h * 0.85;
 
-        // Advance active particles
+        // Advance active world-anchored particles and cull any that scrolled far out of view
         for p in &mut self.particles {
             if !p.active {
                 continue;
             }
             p.age += dt;
-            if p.age >= p.life {
+            if p.age >= p.life
+                || (p.wx - cam_wx).abs() > cull_rx
+                || (p.wy - cam_wy).abs() > cull_ry
+            {
                 p.active = false;
                 continue;
             }
-            p.x += p.vx * dt;
-            p.y += p.vy * dt;
-            // Gentle organic drift
-            p.vx += (p.age * 2.2 + p.phase).sin() * 4.5 * dt;
-            p.vy += (p.age * 1.7 + p.phase).cos() * 2.5 * dt;
+            p.wx += p.vx * dt;
+            p.wy += p.vy * dt;
+            // Gentle organic drift in world space
+            p.vx += (p.age * 2.2 + p.phase).sin() * 3.5 * dt;
+            p.vy += (p.age * 1.7 + p.phase).cos() * 2.0 * dt;
         }
 
         if !enabled {
             return;
         }
 
-        // Spawn gentle ambient atmosphere particles (fireflies at night, sunlit motes by day, dust indoors)
+        // Spawn gentle ambient atmosphere particles anchored around the current world area
         let rate = if is_indoor {
             9.0
         } else if is_night {
@@ -146,13 +162,15 @@ impl ParticleSystem {
             6.0
         };
         self.ambient_accum += dt * rate;
+        let spawn_w = log_w * 1.15;
+        let spawn_h = log_h * 0.90;
         while self.ambient_accum >= 1.0 {
             self.ambient_accum -= 1.0;
-            let x = self.rand_f32() * log_w;
-            let y = self.rand_f32() * (log_h * 0.80);
-            let vx = (self.rand_f32() - 0.5) * 14.0;
-            let vy = -3.0 - self.rand_f32() * 9.0;
-            let life = 2.8 + self.rand_f32() * 3.5;
+            let wx = cam_wx + (self.rand_f32() - 0.5) * spawn_w;
+            let wy = cam_wy - 24.0 + (self.rand_f32() - 0.5) * spawn_h;
+            let vx = (self.rand_f32() - 0.5) * 9.0;
+            let vy = -2.0 - self.rand_f32() * 6.0;
+            let life = 3.2 + self.rand_f32() * 4.0;
             let phase = self.rand_f32() * std::f32::consts::TAU;
             let size = if is_night && !is_indoor {
                 2.0 + self.rand_f32() * 2.0
@@ -178,8 +196,8 @@ impl ParticleSystem {
             if let Some(p) = self.alloc_slot() {
                 *p = Particle {
                     active: true,
-                    x,
-                    y,
+                    wx,
+                    wy,
                     vx,
                     vy,
                     size,
