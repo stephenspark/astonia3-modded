@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <mmsystem.h>
 #include <commctrl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -616,6 +617,10 @@ int parse_cmd(char *s)
                                 s++;
                                 dd_windowed=1;
                         }
+                        else if (*s=='2') {  // -2 2x crisp windowed scaling
+                                s++;
+                                dd_scale=2;
+                        }
                         else if (tolower(*s)=='t') {  // -t <num> maximum number of videocache tiles
                                 dd_maxtile=strtol(s+1,&end,10);
                                 s=end;
@@ -734,7 +739,7 @@ int win_init(char *title, int width, int height)
         if (dd_windowed && editor) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,width+8,height+27,NULL,NULL,instance,NULL);
         else
 #endif                                                                                                                                // +6, +25
-        if (dd_windowed) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_DLGFRAME,CW_USEDEFAULT,CW_USEDEFAULT,width,height,NULL,NULL,instance,NULL);
+        if (dd_windowed) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_DLGFRAME,CW_USEDEFAULT,CW_USEDEFAULT,width*dd_scale,height*dd_scale,NULL,NULL,instance,NULL);
         else wnd=CreateWindowEx(WS_EX_TOPMOST,"MAINWNDMOAC",title,WS_POPUP,0,0,width,height,NULL,NULL,instance,NULL);
 
         mainwnd=wnd;
@@ -745,13 +750,22 @@ int win_init(char *title, int width, int height)
 
         if (dd_windowed) {
                 RECT r;
-                int x,y;
+                int x,y,winw,winh,posx,posy;
+                int targetw=width*dd_scale;
+                int targeth=height*dd_scale;
 
                 GetClientRect(wnd,&r);
                 x=r.right-r.left;
                 y=r.bottom-r.top;
 
-                SetWindowPos(wnd,HWND_TOP,0,0,width+width-x,height+height-y,0);
+                winw=targetw+targetw-x;
+                winh=targeth+targeth-y;
+                posx=(GetSystemMetrics(SM_CXSCREEN)-winw)/2;
+                posy=(GetSystemMetrics(SM_CYSCREEN)-winh)/2;
+                if (posx<0) posx=0;
+                if (posy<0) posy=0;
+
+                SetWindowPos(wnd,HWND_TOP,posx,posy,winw,winh,0);
 
         }
 
@@ -1833,11 +1847,15 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
         }        
         update_user_keys();
 
+        timeBeginPeriod(1);
+
 #ifdef EDITOR
         if (editor) editor_main_loop();
         else
 #endif
         main_loop();
+
+        timeEndPeriod(1);
 
         main_exit();
         dd_exit();

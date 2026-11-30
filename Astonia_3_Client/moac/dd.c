@@ -46,6 +46,7 @@ unsigned short int irgb_blend(unsigned short int a, unsigned short int b, int al
 int dd_usesysmem=0;     // set from outside
 int dd_usealpha=1;      // set from outside from 1 (full alpha) to 31(no alpha)
 int dd_windowed=0;      // set from outside
+int dd_scale=1;         // windowed integer scale factor (1 or 2)
 int dd_maxtile=DD_VID32MB;   // (max=0xFFFD) maximum number of tiles this client should use (for multiclient sessions)
 int dd_gamma=8;
 int dd_lighteffect=16;
@@ -727,7 +728,12 @@ void dd_flip(void)
                 srcdc=dd_get_dc(ddbs);
                 tgtdc=GetDC(mainwnd);
 
-		if (srcdc && tgtdc) BitBlt(tgtdc,0,0,XRES,YRES,srcdc,0,0,SRCCOPY);
+		if (srcdc && tgtdc) {
+			if (dd_scale>1) {
+				SetStretchBltMode(tgtdc,COLORONCOLOR);
+				StretchBlt(tgtdc,0,0,XRES*dd_scale,YRES*dd_scale,srcdc,0,0,XRES,YRES,SRCCOPY);
+			} else BitBlt(tgtdc,0,0,XRES,YRES,srcdc,0,0,SRCCOPY);
+		}
 
 		dd_release_dc(ddbs,srcdc);
 		ReleaseDC(mainwnd,tgtdc);

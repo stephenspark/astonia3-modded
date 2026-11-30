@@ -57,7 +57,7 @@ int update_server=(192<<24)|(168<<16)|(0<<8)|(21<<0);
 int base_server=(192<<24)|(168<<16)|(0<<8)|(21<<0);
 #endif
 #ifdef DB
-#define tmp (91<<24)+(250<<16)+(112<<8)+37;
+#define tmp (127<<24)+(0<<16)+(0<<8)+1;
 int target_server=tmp;
 int update_server=tmp;
 int base_server=tmp;

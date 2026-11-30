@@ -1853,7 +1853,10 @@ void set_cmd_key_states(void)
         vk_spell=vk_alt;
 
         GetCursorPos(&p);
-        if (dd_windowed) ScreenToClient(mainwnd,&p);
+        if (dd_windowed) {
+                ScreenToClient(mainwnd,&p);
+                if (dd_scale>1) { p.x/=dd_scale; p.y/=dd_scale; }
+        }
         mousex=p.x-x_offset;
         mousey=p.y-y_offset;
 }
@@ -3241,6 +3244,7 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                 case WM_MOUSEMOVE:
                         mousex=(signed short int) LOWORD(lparam);
                         mousey=(signed short int) HIWORD(lparam);
+                        if (dd_windowed && dd_scale>1) { mousex/=dd_scale; mousey/=dd_scale; }
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
 #endif
@@ -3250,8 +3254,8 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                                         POINT p;
                                         mousedx+=mousex-(XRES/2);
                                         mousedy+=mousey-(YRES/2);
-                                        p.x=XRES/2;
-                                        p.y=YRES/2;
+                                        p.x=(XRES/2)*(dd_windowed ? dd_scale : 1);
+                                        p.y=(YRES/2)*(dd_windowed ? dd_scale : 1);
                                         ClientToScreen(wnd,&p);
                                         SetCursorPos(p.x,p.y);
                                 }
@@ -3272,8 +3276,8 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                                 SetCapture(wnd);
                                 mousedx=0;
                                 mousedy=0;
-                                p.x=XRES/2;
-                                p.y=YRES/2;
+                                p.x=(XRES/2)*(dd_windowed ? dd_scale : 1);
+                                p.y=(YRES/2)*(dd_windowed ? dd_scale : 1);
                                 ClientToScreen(wnd,&p);
                                 SetCursorPos(p.x,p.y);
                                 capbut=butsel;
@@ -3505,9 +3509,7 @@ void flip_at(unsigned int t)
 			DispatchMessage(&msg);
 		}
 		tnow=GetTickCount();
-		if (dd_windowed && GetActiveWindow()!=mainwnd) {
-			Sleep(100);
-		} else Sleep(1);
+		Sleep(1);
 #ifdef DOSOUND
 		sound_mood();
 #endif

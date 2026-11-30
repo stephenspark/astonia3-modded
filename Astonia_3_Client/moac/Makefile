@@ -8,7 +8,7 @@ CFLAGS=-I$(BCCPATH)\include -I../lib $(OPT) $(MODEL)
 LDFLAGS=-L$(BCCPATH)\lib -L$(BCCPATH)\lib\psdk -W -WM -M
 
 moac.exe:	Makefile gui.obj client.obj skill.obj dd.obj font.obj gfx.obj main.obj sprite.obj game.obj neuquant.obj resource.res edit.obj edit_tool.obj sound.obj questlog.obj
-		$(BCCPATH)\bin\ilink32 /aa -L$(BCCPATH)\lib -L$(BCCPATH)\lib\psdk $(BCCPATH)\lib\c0w32.obj gui.obj client.obj skill.obj dd.obj neuquant.obj font.obj gfx.obj main.obj sprite.obj game.obj edit.obj edit_tool.obj sound.obj questlog.obj,moac.exe,,cw32.lib import32.lib ..\lib\zlib.lib ..\lib\libpng.lib ddraw.lib dsound.lib,,resource.res
+		$(BCCPATH)\bin\ilink32 /aa -L$(BCCPATH)\lib -L$(BCCPATH)\lib\psdk $(BCCPATH)\lib\c0w32.obj gui.obj client.obj skill.obj dd.obj neuquant.obj font.obj gfx.obj main.obj sprite.obj game.obj edit.obj edit_tool.obj sound.obj questlog.obj,moac.exe,,cw32.lib import32.lib winmm.lib ..\lib\zlib.lib ..\lib\libpng.lib ddraw.lib dsound.lib,,resource.res
 		copy moac.exe backup.exe
 
 dd.obj:		dd.c main.h dd.h
