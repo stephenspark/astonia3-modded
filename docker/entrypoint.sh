@@ -91,6 +91,21 @@ until mariadb -h "${MYSQL_HOST}" -uroot -p"${MYSQL_PASSWORD}" -e "USE merc; SELE
     sleep 1
 done
 echo "[entrypoint] MariaDB is ready (merc database initialized)."
+
+# Upgrade any legacy MyISAM tables in existing Docker volumes to crash-safe InnoDB
+MYISAM_TABLES=$(mariadb -h "${MYSQL_HOST}" -uroot -p"${MYSQL_PASSWORD}" -N -B -e \
+    "SELECT CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('merc','merc0','merc1') AND ENGINE='MyISAM';")
+if [ -n "${MYISAM_TABLES}" ]; then
+    echo "[entrypoint] Migrating legacy MyISAM tables to InnoDB..."
+    for tbl in ${MYISAM_TABLES}; do
+        db_name="${tbl%%.*}"
+        tbl_name="${tbl#*.}"
+        mariadb -h "${MYSQL_HOST}" -uroot -p"${MYSQL_PASSWORD}" -e \
+            "ALTER TABLE \`${db_name}\`.\`${tbl_name}\` ENGINE=InnoDB ROW_FORMAT=DYNAMIC DELAY_KEY_WRITE=0;"
+    done
+    echo "[entrypoint] InnoDB migration complete."
+fi
+
 echo "[entrypoint] Mod config: EXP=${EXP_MULTIPLIER:-100}x GOLD=${GOLD_MULTIPLIER:-50}x MIL=${MILITARY_MULTIPLIER:-50}x SKILL_MAX=${SKILL_MAX:-500} SPEED=+${PLAYER_SPEED_BONUS:-360} AUTO_VIP=${AUTO_VIP:-1}"
 
 supervise "chatserver" ./chatserver &

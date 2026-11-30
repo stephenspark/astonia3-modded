@@ -4,6 +4,9 @@ services:
     restart: unless-stopped
     command:
       - --sql-mode=
+      - --default-storage-engine=InnoDB
+      - --innodb-buffer-pool-size=256M
+      - --innodb-flush-log-at-trx-commit=1
       - --max-allowed-packet=64M
       - --wait-timeout=86400
       - --interactive-timeout=86400
