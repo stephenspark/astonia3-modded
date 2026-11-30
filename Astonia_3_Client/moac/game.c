@@ -397,8 +397,80 @@ void dl_play(void)
 	start=GetTickCount();
 	{
 		extern int x_offset;
+		static unsigned char rt_grid[MAPDX * MAPDY * 4];
+		int gx, gy, map_torches = 0;
+
+		/* Build 73x73 tile-space occluder & emissive grid for GPU Ray-Traced Shadows & Path-Traced GI */
+		for (gy = 0; gy < MAPDY; gy++) {
+			for (gx = 0; gx < MAPDX; gx++) {
+				int mn = gx + gy * MAPDX;
+				int idx = mn * 4;
+				int vis = (map[mn].flags & CMF_VISIBLE) ? 1 : 0;
+				int raw_l = (int)(map[mn].flags & CMF_LIGHT);
+				int rl = (int)map[mn].rlight;
+				unsigned char occ = (!vis || raw_l == 15) ? 255 : 0;
+				unsigned char er = 0, eg = 0, eb = 0;
+
+				if (vis && !occ) {
+					int gs = (int)map[mn].gsprite;
+					int ris = (int)map[mn].ri.sprite;
+
+					/* Colored magic crystals / lanterns */
+					if (map[mn].isprite && ris == 50491) {
+						er = 255; eg = 60; eb = 45;
+					} else if (map[mn].isprite && ris == 50492) {
+						er = 60; eg = 255; eb = 90;
+					} else if (map[mn].isprite && ris == 50493) {
+						er = 70; eg = 155; eb = 255;
+					} else if ((gs >= 21000 && gs <= 21028) || (gs >= 21450 && gs <= 21544)) {
+						/* Glowing molten lava tiles */
+						er = 255; eg = 100; eb = 22;
+					} else if (rl >= 11 && gx > 1 && gx < MAPDX - 2 && gy > 1 && gy < MAPDY - 2) {
+						/* Detect local map light peaks (torches, streetlamps, campfires, braziers) */
+						int n1 = (int)map[mn - 1].rlight;
+						int n2 = (int)map[mn + 1].rlight;
+						int n3 = (int)map[mn - MAPDX].rlight;
+						int n4 = (int)map[mn + MAPDX].rlight;
+						int nsum = n1 + n2 + n3 + n4;
+						if (rl >= n1 && rl >= n2 && rl >= n3 && rl >= n4 && (rl * 4 - nsum) >= 5) {
+							er = 255; eg = 172; eb = 78;
+							if (map_torches < 22 && abs(gx - MAPDX / 2) <= 18 && abs(gy - MAPDY / 2) <= 18) {
+								int sx, sy;
+								mtos(gx, gy, &sx, &sy);
+								hd_add_light((float)sx, (float)(sy - 14), x_offset, 145.0f, 1.0f, 0.66f, 0.28f, 0.52f, 0.75f);
+								map_torches++;
+							}
+						}
+					}
+
+					/* Emit point light for colored crystals & sparse lava hubs */
+					if ((er | eg | eb) && map_torches < 26 && abs(gx - MAPDX / 2) <= 18 && abs(gy - MAPDY / 2) <= 18) {
+						if (map[mn].isprite && (ris == 50491 || ris == 50492 || ris == 50493)) {
+							int sx, sy;
+							mtos(gx, gy, &sx, &sy);
+							hd_add_light((float)sx, (float)(sy - 16), x_offset, 150.0f,
+								(float)er / 255.0f, (float)eg / 255.0f, (float)eb / 255.0f, 0.68f, 0.35f);
+							map_torches++;
+						} else if (((gs >= 21000 && gs <= 21028) || (gs >= 21450 && gs <= 21544)) && ((gx + gy) % 3 == 0)) {
+							int sx, sy;
+							mtos(gx, gy, &sx, &sy);
+							hd_add_light((float)sx, (float)(sy - 6), x_offset, 120.0f, 1.0f, 0.38f, 0.08f, 0.40f, 0.85f);
+							map_torches++;
+						}
+					}
+				}
+
+				rt_grid[idx + 0] = er;
+				rt_grid[idx + 1] = eg;
+				rt_grid[idx + 2] = eb;
+				rt_grid[idx + 3] = occ;
+			}
+		}
+
+		hd_update_rt_grid(rt_grid, MAPDX, MAPDY, (float)(mapoffx + mapaddx), (float)(mapoffy + mapaddy), originx, originy);
+
 		/* Subtle warm personal lantern aura around player */
-		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
+		hd_add_light(400.0f, 258.0f, x_offset, 155.0f, 1.0f, 0.78f, 0.52f, 0.28f, 0.25f);
 	}
         stat_dlsortcalls=0;
         stat_dlused=dlused;

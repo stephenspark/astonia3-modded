@@ -189,6 +189,28 @@ pub extern "C" fn hd_set_cam_world_pos(wx: f32, wy: f32) {
 }
 
 #[no_mangle]
+pub extern "C" fn hd_update_rt_grid(
+    rgba: *const u8,
+    w: i32,
+    h: i32,
+    map_ox: f32,
+    map_oy: f32,
+    origin_x: i32,
+    origin_y: i32,
+) {
+    if rgba.is_null() || w <= 0 || h <= 0 {
+        return;
+    }
+    let len = (w as usize) * (h as usize) * 4;
+    let slice = unsafe { std::slice::from_raw_parts(rgba, len) };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.update_rt_grid(slice, w as usize, h as usize, map_ox, map_oy, origin_x, origin_y);
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn hd_set_environment(indoor: i32, hour: i32) {
     if let Ok(mut guard) = ren_cell().lock() {
         if let Some(r) = guard.as_mut() {

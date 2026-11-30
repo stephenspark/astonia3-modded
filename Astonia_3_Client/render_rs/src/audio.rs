@@ -241,6 +241,302 @@ impl MusicTrack {
     }
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum ScoreMood {
+    DayTown,
+    NightWilds,
+    Dungeon,
+    DeepRealm,
+}
+
+#[derive(Copy, Clone, Default)]
+struct PluckVoice {
+    active: bool,
+    phase: f64,
+    freq: f64,
+    env: f32,
+    harm_env: f32,
+    attack: f32,
+    decay: f32,
+    pan_l: f32,
+    pan_r: f32,
+    gain: f32,
+}
+
+/// Lightweight procedural dark-fantasy ambient music synthesizer.
+/// Plays automatically when no custom WAV track is loaded in `music/`, and
+/// smoothly adapts between Town/Day, Night, Dungeon/Indoor, and Deep zones.
+struct AmbientScore {
+    sr: f32,
+    mood: ScoreMood,
+    area_id: i32,
+    time_sec: f64,
+    chord_timer: f32,
+    chord_idx: usize,
+    arp_timer: f32,
+    arp_step: usize,
+    pad_freq: [f64; 4],
+    pad_phase_l: [f64; 4],
+    pad_phase_r: [f64; 4],
+    plucks: [PluckVoice; 3],
+    next_pluck: usize,
+    delay_l: Vec<f32>,
+    delay_r: Vec<f32>,
+    delay_idx_l: usize,
+    delay_idx_r: usize,
+    lp_l: f32,
+    lp_r: f32,
+    synth_fade: f32, // fades out smoothly if a custom WAV track starts playing
+    rng: u32,
+}
+
+impl AmbientScore {
+    fn new(sr: u32) -> Self {
+        let srf = sr.max(8000) as f32;
+        let dl = ((srf * 0.37) as usize).max(64);
+        let dr = ((srf * 0.51) as usize).max(64);
+        Self {
+            sr: srf,
+            mood: ScoreMood::DayTown,
+            area_id: 1,
+            time_sec: 0.0,
+            chord_timer: 0.0,
+            chord_idx: 0,
+            arp_timer: 0.8,
+            arp_step: 0,
+            pad_freq: [73.42, 110.0, 174.61, 261.63], // Dm9
+            pad_phase_l: [0.0; 4],
+            pad_phase_r: [0.25, 0.7, 1.1, 1.8],
+            plucks: [PluckVoice::default(); 3],
+            next_pluck: 0,
+            delay_l: vec![0.0; dl],
+            delay_r: vec![0.0; dr],
+            delay_idx_l: 0,
+            delay_idx_r: 0,
+            lp_l: 0.0,
+            lp_r: 0.0,
+            synth_fade: 0.0,
+            rng: 0x5A17_9C31,
+        }
+    }
+
+    fn set_mood(&mut self, indoor: bool, is_night: bool, area_id: i32) {
+        self.area_id = area_id;
+        self.mood = if indoor {
+            if area_id >= 12 {
+                ScoreMood::DeepRealm
+            } else {
+                ScoreMood::Dungeon
+            }
+        } else if is_night {
+            ScoreMood::NightWilds
+        } else if area_id >= 12 {
+            ScoreMood::DeepRealm
+        } else {
+            ScoreMood::DayTown
+        };
+    }
+
+    #[inline]
+    fn rand_u32(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x
+    }
+
+    fn target_chord(&self) -> [f64; 4] {
+        match self.mood {
+            // D Dorian warm medieval progression (Dm9 -> G13 -> Cmaj7 -> Am7)
+            ScoreMood::DayTown => match self.chord_idx % 4 {
+                0 => [73.42, 110.00, 174.61, 261.63],
+                1 => [98.00, 146.83, 246.94, 329.63],
+                2 => [65.41, 130.81, 196.00, 246.94],
+                _ => [110.00, 164.81, 261.63, 392.00],
+            },
+            // D Minor Nocturne (Dm9 -> Bbmaj7 -> Gm9 -> Asus4)
+            ScoreMood::NightWilds => match self.chord_idx % 4 {
+                0 => [73.42, 110.00, 174.61, 329.63],
+                1 => [58.27, 116.54, 174.61, 220.00],
+                2 => [98.00, 146.83, 233.08, 349.23],
+                _ => [55.00, 110.00, 146.83, 196.00],
+            },
+            // D Phrygian dark dungeon (Dm -> Eb/D -> Cm -> Dm5)
+            ScoreMood::Dungeon => match self.chord_idx % 4 {
+                0 => [73.42, 110.00, 174.61, 220.00],
+                1 => [73.42, 116.54, 155.56, 233.08],
+                2 => [65.41, 98.00, 155.56, 196.00],
+                _ => [73.42, 110.00, 146.83, 220.00],
+            },
+            // E Minor brooding deep adventure (Em -> Cmaj7 -> Dsus2 -> Bm7)
+            ScoreMood::DeepRealm => match self.chord_idx % 4 {
+                0 => [82.41, 123.47, 196.00, 293.66],
+                1 => [65.41, 130.81, 196.00, 246.94],
+                2 => [73.42, 146.83, 220.00, 329.63],
+                _ => [61.74, 123.47, 185.00, 293.66],
+            },
+        }
+    }
+
+    fn trigger_pluck(&mut self) {
+        let scale: &[f64] = match self.mood {
+            // D Dorian harp/lute notes
+            ScoreMood::DayTown => &[293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25, 587.33],
+            // D Minor moonlight celesta/bell notes
+            ScoreMood::NightWilds => &[293.66, 349.23, 440.00, 466.16, 523.25, 587.33, 659.25],
+            // D Phrygian haunting cavern lute/chimes
+            ScoreMood::Dungeon => &[220.00, 233.08, 293.66, 311.13, 349.23, 440.00],
+            // E Minor heroic strings/harp
+            ScoreMood::DeepRealm => &[246.94, 293.66, 329.63, 369.99, 392.00, 440.00, 493.88, 587.33],
+        };
+        let r = self.rand_u32() as usize;
+        // Occasional musical rest so the melody breathes naturally
+        if (r & 7) == 0 {
+            return;
+        }
+        let pattern = [0usize, 2, 4, 3, 5, 4, 2, 1];
+        let base_idx = pattern[self.arp_step % pattern.len()];
+        let idx = (base_idx + (r % 3)) % scale.len();
+        self.arp_step = self.arp_step.wrapping_add(1);
+
+        let pan = if (self.arp_step & 1) == 0 { 0.36f32 } else { 0.64f32 };
+        let decay_sec = match self.mood {
+            ScoreMood::Dungeon => 3.8,
+            ScoreMood::NightWilds => 3.2,
+            _ => 2.5,
+        };
+        let slot = self.next_pluck % self.plucks.len();
+        self.next_pluck = self.next_pluck.wrapping_add(1);
+        self.plucks[slot] = PluckVoice {
+            active: true,
+            phase: 0.0,
+            freq: scale[idx],
+            env: 1.0,
+            harm_env: 1.0,
+            attack: 0.0,
+            decay: (-1.0 / (self.sr * decay_sec)).exp(),
+            pan_l: (1.0 - pan).sqrt(),
+            pan_r: pan.sqrt(),
+            gain: match self.mood {
+                ScoreMood::Dungeon => 0.11,
+                ScoreMood::NightWilds => 0.10,
+                _ => 0.13,
+            },
+        };
+    }
+
+    #[inline]
+    fn next_stereo(&mut self, custom_music_active: bool) -> (f32, f32) {
+        let dt = 1.0 / self.sr;
+        let fade_rate = dt / 2.2;
+        if custom_music_active {
+            self.synth_fade = (self.synth_fade - fade_rate).max(0.0);
+            if self.synth_fade <= 0.0001 {
+                return (0.0, 0.0);
+            }
+        } else {
+            self.synth_fade = (self.synth_fade + fade_rate).min(1.0);
+        }
+
+        self.time_sec += dt as f64;
+        self.chord_timer += dt;
+        let chord_dur = match self.mood {
+            ScoreMood::Dungeon => 8.5,
+            ScoreMood::NightWilds => 7.5,
+            _ => 6.4,
+        };
+        if self.chord_timer >= chord_dur {
+            self.chord_timer = 0.0;
+            self.chord_idx = (self.chord_idx + 1) % 4;
+        }
+
+        self.arp_timer -= dt;
+        if self.arp_timer <= 0.0 {
+            self.trigger_pluck();
+            let base_gap = match self.mood {
+                ScoreMood::DayTown => 1.55,
+                ScoreMood::NightWilds => 2.25,
+                ScoreMood::Dungeon => 3.15,
+                ScoreMood::DeepRealm => 1.85,
+            };
+            let jitter = ((self.rand_u32() & 255) as f32 / 255.0) * 0.65;
+            self.arp_timer = base_gap + jitter;
+        }
+
+        // 1. Warm legato stereo pad
+        let targets = self.target_chord();
+        let tau = std::f64::consts::TAU;
+        let breath = 0.80 + 0.20 * (self.time_sec * 0.55).sin() as f32;
+        let mut pad_l = 0.0f32;
+        let mut pad_r = 0.0f32;
+        let pad_weights = [0.34f32, 0.26, 0.22, 0.16];
+
+        for i in 0..4 {
+            self.pad_freq[i] += (targets[i] - self.pad_freq[i]) * 0.00016;
+            let f = self.pad_freq[i];
+            self.pad_phase_l[i] = (self.pad_phase_l[i] + tau * f * 0.9985 / self.sr as f64) % tau;
+            self.pad_phase_r[i] = (self.pad_phase_r[i] + tau * f * 1.0015 / self.sr as f64) % tau;
+
+            let pl = self.pad_phase_l[i];
+            let pr = self.pad_phase_r[i];
+            let sl = (pl.sin() + 0.26 * (pl * 2.0).sin() + 0.08 * (pl * 3.0).sin()) as f32;
+            let sr = (pr.sin() + 0.26 * (pr * 2.0).sin() + 0.08 * (pr * 3.0).sin()) as f32;
+            pad_l += sl * pad_weights[i];
+            pad_r += sr * pad_weights[i];
+        }
+        let pad_gain = match self.mood {
+            ScoreMood::Dungeon => 0.15,
+            ScoreMood::NightWilds => 0.13,
+            _ => 0.14,
+        } * breath;
+        pad_l *= pad_gain;
+        pad_r *= pad_gain;
+
+        // 2. Polyphonic acoustic harp/lute/bell plucks
+        let mut plk_l = 0.0f32;
+        let mut plk_r = 0.0f32;
+        let atk_step = dt / 0.018;
+        for v in &mut self.plucks {
+            if !v.active {
+                continue;
+            }
+            v.phase = (v.phase + tau * v.freq / self.sr as f64) % tau;
+            v.attack = (v.attack + atk_step).min(1.0);
+            v.env *= v.decay;
+            v.harm_env *= v.decay * v.decay;
+            if v.env < 0.0008 {
+                v.active = false;
+                continue;
+            }
+            let p = v.phase;
+            let tone = (p.sin() + 0.34 * (p * 2.0).sin() * v.harm_env as f64 + 0.12 * (p * 3.0).sin() * (v.harm_env * v.harm_env) as f64) as f32;
+            let sample = tone * v.attack * v.env * v.gain;
+            plk_l += sample * v.pan_l;
+            plk_r += sample * v.pan_r;
+        }
+
+        // 3. Soft stereo ping-pong echo on the melody notes
+        let dl_out = self.delay_l[self.delay_idx_l];
+        let dr_out = self.delay_r[self.delay_idx_r];
+        let fb = if self.mood == ScoreMood::Dungeon { 0.42 } else { 0.30 };
+        self.delay_l[self.delay_idx_l] = plk_l + dr_out * fb;
+        self.delay_r[self.delay_idx_r] = plk_r + dl_out * fb;
+        self.delay_idx_l = (self.delay_idx_l + 1) % self.delay_l.len();
+        self.delay_idx_r = (self.delay_idx_r + 1) % self.delay_r.len();
+
+        // 4. Warm low-pass smoothing so highs are velvety and never fatiguing
+        let raw_l = pad_l + plk_l + dl_out * 0.40;
+        let raw_r = pad_r + plk_r + dr_out * 0.40;
+        let lp_alpha = if self.mood == ScoreMood::Dungeon { 0.14 } else { 0.22 };
+        self.lp_l += (raw_l - self.lp_l) * lp_alpha;
+        self.lp_r += (raw_r - self.lp_r) * lp_alpha;
+
+        (self.lp_l * self.synth_fade, self.lp_r * self.synth_fade)
+    }
+}
+
 struct MixerState {
     mix_freq: u32,
     channels: usize,
@@ -248,9 +544,11 @@ struct MixerState {
     music_vol_pct: i32,
     reverb_pct: i32,   // 0..100 user reverb scaling
     is_indoor: bool,   // automatic indoor/dungeon acoustic sensing
+    is_night: bool,    // automatic day/night soundtrack mood sensing
     voices: Vec<ActiveVoice>,
     music: MusicTrack,
     music_prev: MusicTrack, // fading-out previous track for smooth crossfading
+    ambient_score: AmbientScore,
     reverb: StereoReverb,
 }
 
@@ -267,9 +565,11 @@ impl MixerState {
             music_vol_pct: 55,
             reverb_pct: 45,
             is_indoor: false,
+            is_night: false,
             voices,
             music: MusicTrack::default(),
             music_prev: MusicTrack::default(),
+            ambient_score: AmbientScore::new(mix_freq),
             reverb: StereoReverb::new(mix_freq),
         }
     }
@@ -323,9 +623,10 @@ impl MixerState {
 
             let (mut l, mut r) = self.reverb.process(sfx_l, sfx_r, target_wet);
 
-            // Crossfaded ambient music (kept clean, bypassing SFX reverb)
+            // Crossfaded ambient music (custom WAV tracks override built-in dark-fantasy score)
             if mus_master > 0.0 {
-                if self.music.active {
+                let has_custom = self.music.active;
+                if has_custom {
                     let (ml, mr) = self.music.sample_stereo();
                     let g = mus_master * self.music.fade;
                     l += ml * g;
@@ -346,6 +647,9 @@ impl MixerState {
                         self.music_prev.frames = 0;
                     }
                 }
+                let (al, ar) = self.ambient_score.next_stereo(has_custom);
+                l += al * mus_master;
+                r += ar * mus_master;
             }
 
             l = l.clamp(-1.0, 1.0);
@@ -557,11 +861,14 @@ pub fn set_reverb_pct(pct: i32) {
     }
 }
 
-pub fn set_indoor_flag(indoor: bool) {
+pub fn set_env_mood(indoor: bool, is_night: bool) {
     if let Ok(guard) = audio_cell().lock() {
         if let Some(eng) = guard.as_ref() {
             if let Ok(mut m) = eng.mixer.lock() {
                 m.is_indoor = indoor;
+                m.is_night = is_night;
+                let aid = m.ambient_score.area_id;
+                m.ambient_score.set_mood(indoor, is_night, aid);
             }
         }
     }
@@ -725,7 +1032,10 @@ pub extern "C" fn sound_set_area_music(area_id: i32) {
         return;
     };
     {
-        if let Ok(m) = eng.mixer.lock() {
+        if let Ok(mut m) = eng.mixer.lock() {
+            let indoor = m.is_indoor;
+            let night = m.is_night;
+            m.ambient_score.set_mood(indoor, night, area_id);
             if m.music.active && m.music.area_id == area_id {
                 return;
             }

@@ -31,6 +31,10 @@ use crate::particles::ParticleSystem;
 use crate::upscale::{self, HdApix, PngDiskCache};
 
 const MAX_POINT_LIGHTS: usize = 64;
+const RT_GRID_W: u32 = 73;
+const RT_GRID_H: u32 = 73;
+const RT_GI_W: u32 = 146;
+const RT_GI_H: u32 = 146;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -46,7 +50,12 @@ struct SceneUniforms {
     time_sec: f32,
     light_count: u32,
     ambient_tint: [f32; 4], // rgb = night tint, w = point_light_strength
-    extra: [f32; 4],        // x = bloom_emissive, y = water_fx, z = 0, w = 0
+    extra: [f32; 4],        // x = bloom_emissive, y = water_fx, z = rt_gi_strength, w = frame_idx
+    vp_rect: [f32; 4],      // dst_x, dst_y, dst_w, dst_h
+    cam_iso: [f32; 4],      // log_w, log_h, world_x_offset + cam_sub_x, cam_sub_y
+    cam_zoom: [f32; 4],     // zoom, pivot_x, pivot_y, 0.0
+    map_origin: [f32; 4],   // mapoffx+mapaddx, mapoffy+mapaddy, rt_grid_w, rt_grid_h
+    rt_reproj: [f32; 4],    // tile_dx, tile_dy, rt_ao_strength, rt_shadow_strength
     lights: [PointLightGpu; MAX_POINT_LIGHTS],
 }
 
@@ -208,6 +217,7 @@ struct OffscreenTargets {
 }
 
 struct Pipelines {
+    rt_gi: wgpu::RenderPipeline,
     alpha: wgpu::RenderPipeline,
     opaque: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
@@ -226,6 +236,7 @@ pub struct RenderTuning {
     pub particles_enabled: bool,
     pub shadows_enabled: bool,
     pub show_rpg_stats: bool,
+    pub rtgi_enabled: bool,       // 2.5D GPU Ray-Traced Shadows + Multi-Bounce Path-Traced GI!
 }
 
 impl Default for RenderTuning {
@@ -239,6 +250,7 @@ impl Default for RenderTuning {
             particles_enabled: true,
             shadows_enabled: true,
             show_rpg_stats: true,
+            rtgi_enabled: true,
         }
     }
 }
@@ -253,6 +265,7 @@ pub struct WgpuRenderer {
 
     tex_bgl: wgpu::BindGroupLayout,
     scene_bgl: wgpu::BindGroupLayout,
+    rt_gi_bgl: wgpu::BindGroupLayout,
     post_bgl: wgpu::BindGroupLayout,
     comp_bgl: wgpu::BindGroupLayout,
 
@@ -264,7 +277,29 @@ pub struct WgpuRenderer {
     targets: OffscreenTargets,
 
     u_scene: wgpu::Buffer,
-    bg_scene: wgpu::BindGroup,
+    bg_scene_a: wgpu::BindGroup,
+    bg_scene_b: wgpu::BindGroup,
+
+    // 2.5D GPU Ray-Tracing / Path-Traced Multi-Bounce GI resources
+    rt_grid_tex: wgpu::Texture,
+    _rt_grid_view: wgpu::TextureView,
+    _rt_gi_a_tex: wgpu::Texture,
+    rt_gi_a_view: wgpu::TextureView,
+    _rt_gi_b_tex: wgpu::Texture,
+    rt_gi_b_view: wgpu::TextureView,
+    bg_rt_gi_from_a: wgpu::BindGroup,
+    bg_rt_gi_from_b: wgpu::BindGroup,
+    rt_grid_cpu: Vec<u8>,
+    rt_grid_dirty: bool,
+    rt_ping: usize,
+    rt_frame_idx: u32,
+    rt_map_ox: f32,
+    rt_map_oy: f32,
+    rt_prev_origin_x: i32,
+    rt_prev_origin_y: i32,
+    rt_origin_init: bool,
+    rt_tile_dx: f32,
+    rt_tile_dy: f32,
 
     vbuf: wgpu::Buffer,
     vbuf_cap: usize,
@@ -467,16 +502,98 @@ impl WgpuRenderer {
 
         let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let rt_gi_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rt_gi_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -558,6 +675,7 @@ impl WgpuRenderer {
             include_str!("shaders.wgsl"),
             &tex_bgl,
             &scene_bgl,
+            &rt_gi_bgl,
             &post_bgl,
             &comp_bgl,
             swap_format,
@@ -570,14 +688,104 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        let bg_scene = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bg_scene"),
-            layout: &scene_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: u_scene.as_entire_binding(),
-            }],
+        let rt_grid_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rt_grid_tex"),
+            size: wgpu::Extent3d {
+                width: RT_GRID_W,
+                height: RT_GRID_H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
         });
+        let rt_grid_view = rt_grid_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let make_rt_gi = |label: &str| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: RT_GI_W,
+                    height: RT_GI_H,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (tex, view)
+        };
+        let (rt_gi_a_tex, rt_gi_a_view) = make_rt_gi("rt_gi_a");
+        let (rt_gi_b_tex, rt_gi_b_view) = make_rt_gi("rt_gi_b");
+
+        let make_bg_scene = |label: &str, gi_view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &scene_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: u_scene.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&rt_grid_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(gi_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler_linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&sampler_nearest),
+                    },
+                ],
+            })
+        };
+        let bg_scene_a = make_bg_scene("bg_scene_a", &rt_gi_a_view);
+        let bg_scene_b = make_bg_scene("bg_scene_b", &rt_gi_b_view);
+
+        let make_bg_rt_gi = |label: &str, prev_view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &rt_gi_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&rt_grid_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(prev_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler_linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler_nearest),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: u_scene.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bg_rt_gi_from_a = make_bg_rt_gi("bg_rt_gi_from_a", &rt_gi_a_view);
+        let bg_rt_gi_from_b = make_bg_rt_gi("bg_rt_gi_from_b", &rt_gi_b_view);
 
         let white_tex = Self::upload_rgba_tex(
             &device,
@@ -627,6 +835,7 @@ impl WgpuRenderer {
             adapter_name,
             tex_bgl,
             scene_bgl,
+            rt_gi_bgl,
             post_bgl,
             comp_bgl,
             sampler_linear,
@@ -635,7 +844,27 @@ impl WgpuRenderer {
             white_tex,
             targets,
             u_scene,
-            bg_scene,
+            bg_scene_a,
+            bg_scene_b,
+            rt_grid_tex,
+            _rt_grid_view: rt_grid_view,
+            _rt_gi_a_tex: rt_gi_a_tex,
+            rt_gi_a_view,
+            _rt_gi_b_tex: rt_gi_b_tex,
+            rt_gi_b_view,
+            bg_rt_gi_from_a,
+            bg_rt_gi_from_b,
+            rt_grid_cpu: vec![0u8; (RT_GRID_W * RT_GRID_H * 4) as usize],
+            rt_grid_dirty: false,
+            rt_ping: 0,
+            rt_frame_idx: 0,
+            rt_map_ox: 400.0,
+            rt_map_oy: -450.0,
+            rt_prev_origin_x: 0,
+            rt_prev_origin_y: 0,
+            rt_origin_init: false,
+            rt_tile_dx: 0.0,
+            rt_tile_dy: 0.0,
             vbuf,
             vbuf_cap,
             sprites,
@@ -678,11 +907,13 @@ impl WgpuRenderer {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_pipelines(
         device: &wgpu::Device,
         wgsl_src: &str,
         tex_bgl: &wgpu::BindGroupLayout,
         scene_bgl: &wgpu::BindGroupLayout,
+        rt_gi_bgl: &wgpu::BindGroupLayout,
         post_bgl: &wgpu::BindGroupLayout,
         comp_bgl: &wgpu::BindGroupLayout,
         swap_format: wgpu::TextureFormat,
@@ -780,6 +1011,13 @@ impl WgpuRenderer {
                 })
             };
 
+        let rt_gi_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rt_gi_layout"),
+            bind_group_layouts: &[rt_gi_bgl],
+            push_constant_ranges: &[],
+        });
+        let rt_gi = make_fs_pipe("rt_gi_pass", &rt_gi_layout, "fs_rt_gi", hdr_format);
+
         let bloom_extract =
             make_fs_pipe("bloom_extract", &post_layout, "fs_bloom_extract", hdr_format);
         let bloom_blur = make_fs_pipe("bloom_blur", &post_layout, "fs_bloom_blur", hdr_format);
@@ -792,6 +1030,7 @@ impl WgpuRenderer {
         let composite = make_fs_pipe("composite", &comp_layout, "fs_composite", swap_format);
 
         Pipelines {
+            rt_gi,
             alpha,
             opaque,
             additive,
@@ -828,6 +1067,7 @@ impl WgpuRenderer {
             &src,
             &self.tex_bgl,
             &self.scene_bgl,
+            &self.rt_gi_bgl,
             &self.post_bgl,
             &self.comp_bgl,
             self.config.format,
@@ -1118,10 +1358,39 @@ impl WgpuRenderer {
         self.cam_world_y = wy;
     }
 
+    pub fn update_rt_grid(
+        &mut self,
+        rgba: &[u8],
+        w: usize,
+        h: usize,
+        map_ox: f32,
+        map_oy: f32,
+        origin_x: i32,
+        origin_y: i32,
+    ) {
+        let expected = (RT_GRID_W * RT_GRID_H * 4) as usize;
+        if w == RT_GRID_W as usize && h == RT_GRID_H as usize && rgba.len() >= expected {
+            self.rt_grid_cpu[..expected].copy_from_slice(&rgba[..expected]);
+            self.rt_grid_dirty = true;
+        }
+        self.rt_map_ox = map_ox;
+        self.rt_map_oy = map_oy;
+        if self.rt_origin_init {
+            self.rt_tile_dx = (origin_x - self.rt_prev_origin_x) as f32;
+            self.rt_tile_dy = (origin_y - self.rt_prev_origin_y) as f32;
+        } else {
+            self.rt_origin_init = true;
+            self.rt_tile_dx = 0.0;
+            self.rt_tile_dy = 0.0;
+        }
+        self.rt_prev_origin_x = origin_x;
+        self.rt_prev_origin_y = origin_y;
+    }
+
     pub fn set_environment(&mut self, indoor: bool, hour: i32) {
         self.is_indoor = indoor;
         self.is_night = !(6..20).contains(&hour);
-        crate::audio::set_indoor_flag(indoor);
+        crate::audio::set_env_mood(indoor, self.is_night);
     }
 
     pub fn record_rpg_gain(&mut self, exp_delta: i32, gold_delta: i32) {
@@ -1167,6 +1436,23 @@ impl WgpuRenderer {
             pos_radius: [px, py, rad_px, intensity * flick],
             color_pad: [r, g, b, 0.0],
         });
+
+        // Also stamp dynamic spell/lantern light into tile-space RT emissive grid so it casts multi-bounce GI!
+        let rx = (scrx - self.rt_map_ox) * 0.05;
+        let ry = (scry - self.rt_map_oy + 10.0) * 0.10;
+        let tx = (0.5 * (ry + rx)).floor() as i32;
+        let ty = (0.5 * (ry - rx)).floor() as i32;
+        if tx >= 0 && tx < RT_GRID_W as i32 && ty >= 0 && ty < RT_GRID_H as i32 {
+            let idx = ((ty as u32 * RT_GRID_W + tx as u32) * 4) as usize;
+            let boost = (intensity * flick).clamp(0.0, 1.5);
+            let er = (r * boost * 255.0).clamp(0.0, 255.0) as u8;
+            let eg = (g * boost * 255.0).clamp(0.0, 255.0) as u8;
+            let eb = (b * boost * 255.0).clamp(0.0, 255.0) as u8;
+            self.rt_grid_cpu[idx] = self.rt_grid_cpu[idx].saturating_add(er);
+            self.rt_grid_cpu[idx + 1] = self.rt_grid_cpu[idx + 1].saturating_add(eg);
+            self.rt_grid_cpu[idx + 2] = self.rt_grid_cpu[idx + 2].saturating_add(eb);
+            self.rt_grid_dirty = true;
+        }
     }
 
     pub fn spawn_particles(&mut self, scrx: f32, scry: f32, x_offset: i32, r: f32, g: f32, b: f32, count: usize) {
@@ -2242,7 +2528,7 @@ impl WgpuRenderer {
                 }
                 7 => crate::hd_fonts_enabled = if crate::hd_fonts_enabled != 0 { 0 } else { 1 },
                 8 => crate::hd_show_fps = if crate::hd_show_fps != 0 { 0 } else { 1 },
-                9 => crate::hd_show_overlay = 0,
+                9 => self.tuning.rtgi_enabled = !self.tuning.rtgi_enabled,
                 _ => {}
             }
         }
@@ -2387,7 +2673,7 @@ impl WgpuRenderer {
                 (if crate::hd_interp_enabled != 0 { "120 FPS: ON" } else { "120 FPS: OFF" }, crate::hd_interp_enabled != 0),
                 (if crate::hd_fonts_enabled != 0 { "Font: TrueType" } else { "Font: Classic" }, crate::hd_fonts_enabled != 0),
                 (if crate::hd_show_fps != 0 { "FPS Pill: ON" } else { "FPS Pill: OFF" }, crate::hd_show_fps != 0),
-                ("Close [F12]", false),
+                (if self.tuning.rtgi_enabled { "Ray-Traced GI: ON" } else { "Ray-Traced GI: OFF" }, self.tuning.rtgi_enabled),
             ];
 
             let btn_y0 = oy + 26.0;
@@ -3017,6 +3303,38 @@ impl WgpuRenderer {
             [1.0 - 0.22 * nt, 1.0 - 0.10 * nt, 1.0 + 0.28 * nt]
         };
 
+        let rt_active = self.tuning.rtgi_enabled && crate::hd_shader_mode > 0 && self.rt_origin_init;
+        let rt_gi_str = if rt_active {
+            (0.95 * self.tuning.light_strength).clamp(0.0, 2.2)
+        } else {
+            0.0
+        };
+        self.rt_frame_idx = self.rt_frame_idx.wrapping_add(1);
+
+        // Upload 73x73 tile-space occluder & emissive grid when updated
+        if self.rt_grid_dirty {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.rt_grid_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.rt_grid_cpu,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(RT_GRID_W * 4),
+                    rows_per_image: Some(RT_GRID_H),
+                },
+                wgpu::Extent3d {
+                    width: RT_GRID_W,
+                    height: RT_GRID_H,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.rt_grid_dirty = false;
+        }
+
         let scene_u = SceneUniforms {
             screen_size: [self.targets.width as f32, self.targets.height as f32],
             time_sec: self.start_time.elapsed().as_secs_f32(),
@@ -3034,8 +3352,38 @@ impl WgpuRenderer {
             extra: [
                 (self.tuning.bloom_intensity * 2.2).clamp(0.0, 2.0),
                 if self.tuning.water_fx && crate::hd_shader_mode > 0 { 1.0 } else { 0.0 },
+                rt_gi_str,
+                (self.rt_frame_idx & 0xFFFF) as f32,
+            ],
+            vp_rect: [
+                self.dst_x as f32,
+                self.dst_y as f32,
+                self.dst_w as f32,
+                self.dst_h as f32,
+            ],
+            cam_iso: [
+                self.log_w as f32,
+                self.log_h as f32,
+                self.world_x_offset as f32 + self.cam_sub_x,
+                self.cam_sub_y,
+            ],
+            cam_zoom: [
+                crate::hd_zoom,
+                self.zoom_pivot_x(),
+                self.zoom_pivot_y(),
                 0.0,
-                0.0,
+            ],
+            map_origin: [
+                self.rt_map_ox,
+                self.rt_map_oy,
+                RT_GRID_W as f32,
+                RT_GRID_H as f32,
+            ],
+            rt_reproj: [
+                self.rt_tile_dx,
+                self.rt_tile_dy,
+                if rt_active { 0.85 } else { 0.0 },
+                if rt_active { 0.92 } else { 0.0 },
             ],
             lights: lights_arr,
         };
@@ -3128,6 +3476,35 @@ impl WgpuRenderer {
                 label: Some("astonia_frame"),
             });
 
+        // Pass 0: 2.5D GPU Path-Traced Multi-Bounce Global Illumination (146x146 ping-pong HDR)
+        let write_a = self.rt_ping == 0;
+        if rt_active {
+            let (dst_view, src_bg) = if write_a {
+                (&self.rt_gi_a_view, &self.bg_rt_gi_from_b)
+            } else {
+                (&self.rt_gi_b_view, &self.bg_rt_gi_from_a)
+            };
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("rt_gi_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: dst_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            rp.set_pipeline(&self.pipes.rt_gi);
+            rp.set_bind_group(0, src_bg, &[]);
+            rp.draw(0..3, 0..1);
+            self.rt_ping = 1 - self.rt_ping;
+        }
+        let bg_scene_cur = if write_a { &self.bg_scene_a } else { &self.bg_scene_b };
+
         // Pass 1: Scene -> HDR Offscreen Target
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3179,7 +3556,7 @@ impl WgpuRenderer {
                             BlendKind::Opaque => rp.set_pipeline(&self.pipes.opaque),
                             BlendKind::Additive => rp.set_pipeline(&self.pipes.additive),
                         }
-                        rp.set_bind_group(1, &self.bg_scene, &[]);
+                        rp.set_bind_group(1, bg_scene_cur, &[]);
                         cur_blend = Some(b.blend);
                     }
 
