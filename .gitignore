@@ -1,0 +1,20 @@
+# Local Windows client build artifacts & runtime files
+Astonia_3_Client/moac/*.obj
+Astonia_3_Client/moac/*.ilc
+Astonia_3_Client/moac/*.ild
+Astonia_3_Client/moac/*.ilf
+Astonia_3_Client/moac/*.ils
+Astonia_3_Client/moac/*.tds
+Astonia_3_Client/moac/*.map
+Astonia_3_Client/moac/moac.exe
+Astonia_3_Client/moac/backup.exe
+Astonia_3_Client/moac/moac.log
+Astonia_3_Client/moac/conflict.dat
+game/
+
+# Server build artifacts & runtime logs
+Astonia_3_Server/.obj/
+Astonia_3_Server/runtime/
+Astonia_3_Server/*.log
+Astonia_3_Server/*.ilog
+Astonia_3_Server/*.elog
