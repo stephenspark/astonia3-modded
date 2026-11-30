@@ -20,6 +20,7 @@ Added RCS tags
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -72,7 +73,10 @@ static void new_player(int sock)
 
         ioctl(nsock,FIONBIO,(u_long*)&one);     // non-blocking mode
 
-	//setsockopt(nsock,IPPROTO_TCP,TCP_NODELAY,(const char *)&one,sizeof(int));
+	{
+		int nodelay=1;
+		setsockopt(nsock,IPPROTO_TCP,TCP_NODELAY,(const char *)&nodelay,sizeof(int));
+	}
         //setsockopt(nsock,SOL_SOCKET,SO_LINGER,(const char *)&zero,sizeof(int));
         //setsockopt(nsock,SOL_SOCKET,SO_KEEPALIVE,(const char *)&one,sizeof(int));
 

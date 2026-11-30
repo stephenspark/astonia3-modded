@@ -3601,9 +3601,10 @@ int main_loop(void)
                         }
                 }		
 
-		if (lasttick+q_size>0) tmp=MPT*12/(lasttick+q_size);
-		//if (lasttick+q_size>0) tmp=MPT-MPT/10;
-                else tmp=MPT+MPT/10;
+		if (lasttick+q_size>2) tmp=MPT-MPT/4;
+		else if (lasttick+q_size>1) tmp=MPT-2;
+		else if (lasttick+q_size>0) tmp=MPT;
+                else tmp=MPT+2;
 
                 //note("tmp=%d, size=%d",tmp,lasttick+q_size);
 		
