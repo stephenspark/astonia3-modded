@@ -2,7 +2,7 @@
 
 A modded, Dockerized fork of [eddoww/astonia3](https://github.com/eddoww/astonia3) designed to run a local or private **Astonia 3** server in minutes without fighting legacy CentOS 7 / MySQL 3.23 setups—paired with quality-of-life, latency, and modern Windows fixes for the client.
 
-> For the original project overview and legacy VPS installation guide, see the [original upstream README](https://github.com/eddoww/astonia3/blob/master/README.md) (as well as [Astonia_3_Server/readme.md](Astonia_3_Server/readme.md) and [Astonia_3_Client/readme.md](Astonia_3_Client/readme.md)).
+> For the original upstream project, see [eddoww/astonia3](https://github.com/eddoww/astonia3). Quick references also live in [Astonia_3_Server/readme.md](Astonia_3_Server/readme.md) and [Astonia_3_Client/readme.md](Astonia_3_Client/readme.md).
 
 ---
 
