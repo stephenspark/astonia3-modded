@@ -7,6 +7,7 @@
 #include "main.h"
 #include "dd.h"
 #include "client.h"
+#include "hd_render.h"
 
 DDFONT *fonta_shaded=NULL;
 DDFONT *fonta_framed=NULL;
@@ -199,6 +200,7 @@ static int dd_recreate_sdl_renderer(int cw, int ch)
         if (!mainwnd || XRES<=0 || YRES<=0) return -1;
         if (cw<=0 || ch<=0) return 0;
 
+        hd_on_renderer_reset(NULL);
         if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
         if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
         if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
@@ -214,16 +216,11 @@ static int dd_recreate_sdl_renderer(int cw, int ch)
 
         dd_update_dst_rect(cw,ch);
 
-        /* Pixel-sharp nearest-neighbor at exact integer scales, smooth linear at arbitrary sizes */
-        want_linear=((sdl_dst_rect.w % XRES)!=0 || (sdl_dst_rect.h % YRES)!=0) ? 1 : 0;
-        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, want_linear ? "1" : "0");
-        sdl_tex_linear=want_linear;
-
-        sdl_tex=SDL_CreateTexture(sdl_renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,XRES,YRES);
-        if (!sdl_tex) return dd_error("SDL_CreateTexture()",-1);
-
+        (void)want_linear;
         sdl_win_w=cw;
         sdl_win_h=ch;
+        { extern int max_systemcache; hd_init(sdl_renderer,max_systemcache); }
+        hd_set_viewport(sdl_dst_rect,XRES,YRES);
         return 0;
 }
 
@@ -309,6 +306,58 @@ void dd_toggle_fullscreen(void)
         }
 }
 
+void dd_toggle_widescreen(void)
+{
+        RECT cr;
+        int cw, ch;
+
+        hd_widescreen = !hd_widescreen;
+        if (hd_widescreen) {
+                XRES = 1066; /* True 16:9 at 600p logical height */
+                YRES = 600;
+                hd_widescreen_dx = XRES - 800;
+                x_offset = hd_widescreen_dx / 2;
+                y_offset = 0;
+        } else {
+                XRES = 800;
+                YRES = 600;
+                hd_widescreen_dx = 0;
+                x_offset = 0;
+                y_offset = 0;
+        }
+        xres = XRES;
+        yres = YRES;
+        clippos = 0;
+        clipsx = -x_offset;
+        clipsy = -y_offset;
+        clipex = XRES - x_offset;
+        clipey = YRES - y_offset;
+
+        if (mainwnd && !sdl_fullscreen) {
+                RECT rc = { 0, 0, XRES * dd_scale, YRES * dd_scale };
+                DWORD style = (DWORD)GetWindowLong(mainwnd, GWL_STYLE);
+                int winw, winh, posx, posy;
+                AdjustWindowRect(&rc, style, FALSE);
+                winw = rc.right - rc.left;
+                winh = rc.bottom - rc.top;
+                posx = (GetSystemMetrics(SM_CXSCREEN) - winw) / 2;
+                posy = (GetSystemMetrics(SM_CYSCREEN) - winh) / 2;
+                if (posx < 0) posx = 0;
+                if (posy < 0) posy = 0;
+                SetWindowPos(mainwnd, NULL, posx, posy, winw, winh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        if (mainwnd) {
+                GetClientRect(mainwnd, &cr);
+                cw = cr.right - cr.left;
+                ch = cr.bottom - cr.top;
+                if (cw > 0 && ch > 0) {
+                        dd_update_dst_rect(cw, ch);
+                        hd_set_viewport(sdl_dst_rect, XRES, YRES);
+                }
+        }
+}
+
 void dd_get_client_info(struct client_info *ci)
 {
         int n;
@@ -385,11 +434,14 @@ int dd_init(int width, int height)
 
         if (dd_init_cache()==-1) return -1;
 
+        { extern int max_systemcache; hd_init(sdl_renderer,max_systemcache); }
+        hd_set_viewport(sdl_dst_rect,XRES,YRES);
+
         clippos=0;
-        clipsx=0;
-        clipsy=0;
-        clipex=XRES;
-        clipey=YRES;
+        clipsx=-x_offset;
+        clipsy=-y_offset;
+        clipex=XRES-x_offset;
+        clipey=YRES-y_offset;
 
         gfx_init();
         dd_create_font();
@@ -413,6 +465,7 @@ int dd_exit(void)
         ddcs_used=0;
         ddcs_total=0;
 
+        hd_shutdown();
         if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
         if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
         if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
@@ -465,15 +518,13 @@ void dd_flip(void)
         ch=cr.bottom-cr.top;
         if (cw<=0 || ch<=0) return;
 
-        if (!sdl_renderer || !sdl_tex || cw!=sdl_win_w || ch!=sdl_win_h) {
+        if (!sdl_renderer || cw!=sdl_win_w || ch!=sdl_win_h) {
                 if (dd_recreate_sdl_renderer(cw,ch)!=0) return;
         }
 
-        SDL_UpdateTexture(sdl_tex,NULL,ddbs->pixels,XRES*(int)sizeof(unsigned short));
-        SDL_SetRenderDrawColor(sdl_renderer,0,0,0,255);
-        SDL_RenderClear(sdl_renderer);
-        SDL_RenderCopy(sdl_renderer,sdl_tex,NULL,&sdl_dst_rect);
-        SDL_RenderPresent(sdl_renderer);
+        dd_update_dst_rect(cw,ch);
+        hd_set_viewport(sdl_dst_rect,XRES,YRES);
+        hd_present();
 }
 
 int dd_islost(void)
@@ -528,6 +579,7 @@ struct apix
 };
 
 typedef struct apix APIX;
+typedef char hd_apix_size_check[(sizeof(APIX) == sizeof(HD_APIX)) ? 1 : -1];
 
 struct systemcache
 {
@@ -1903,6 +1955,7 @@ static int sc_load(int sprite,int sink,int freeze,int grid,int scale,int cr,int 
 	for (v=0; v<vmax; v++) systemcache[sidx].vc[v]=NULL;
 	
 	systemcache[sidx].lost=1;
+	hd_invalidate_sc(sidx);
 
         sc_best(sidx);
 
@@ -1959,8 +2012,31 @@ int dd_copysprite_fx(DDFX *ddfx, int scrx, int scry)
                 if (ddfx->clipsy!=ddfx->clipey) dd_more_clip(clipsx,scry-systemcache[sidx].yoff+ddfx->clipsy,clipex,scry-systemcache[sidx].yoff+ddfx->clipey);
         }
 
-        // blit it
-	sc_blit2(ddfx,sidx,scrx,scry);
+        // blit via 32-bit GPU SDL2 HD pipeline
+        hd_draw_sprite(
+                sidx,
+                systemcache[sidx].sprite,
+                systemcache[sidx].xres,
+                systemcache[sidx].yres,
+                systemcache[sidx].rgb,
+                scrcolorkey,
+                systemcache[sidx].apix,
+                systemcache[sidx].acnt,
+                ddfx->grid,
+                ddfx->freeze,
+                systemcache[sidx].xoff,
+                systemcache[sidx].yoff,
+                scrx,
+                scry,
+                x_offset,
+                y_offset,
+                clipsx,
+                clipsy,
+                clipex,
+                clipey,
+                scr2rgb,
+                rgbfx_freeze
+        );
 
         // remove additional cliprect
         if (ddfx->clipsx!=ddfx->clipex || ddfx->clipsy!=ddfx->clipey) dd_pop_clip();	
@@ -2039,168 +2115,28 @@ void dd_copysprite_callfx_old(int sprite, int scrx, int scry, int fx, int align)
 
 void dd_rect(int sx, int sy, int ex, int ey, unsigned short int color)
 {
-        int x,y;
-        unsigned short *ptr;
-
-        if (sx<clipsx) sx=clipsx;
-        if (sy<clipsy) sy=clipsy;
-        if (ex>clipex) ex=clipex;
-        if (ey>clipey) ey=clipey;
-
-        if (sx>=ex || sy>=ey) return;
-
-        if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return;
-
-        ptr+=(sx+x_offset)+(sy+y_offset)*xres;
-
-        for (y=sy; y<ey; y++,ptr+=xres-(ex-sx)) {
-                for (x=sx; x<ex; x++,ptr++) {
-                        if (ptr-vidptr>=xres*yres || ptr<vidptr) {
-                                note("PANIC #3");
-                                ptr=vidptr;
-                        }
-                        *ptr=color;
-                }
-        }
-
-        dd_unlock_surface(ddbs);
+        hd_fill_rect(sx,sy,ex,ey,color,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 void dd_black(void)
 {
-        if (!ddbs || !ddbs->pixels) return;
-        memset(ddbs->pixels,0,(size_t)XRES*YRES*sizeof(unsigned short));
+        hd_clear_frame();
 }
 
 void dd_shaded_rect(int sx, int sy, int ex, int ey)
 {
-        int x,y,r,g,b;
-	unsigned short *ptr,col;
-
-        if (sx<clipsx) sx=clipsx;
-        if (sy<clipsy) sy=clipsy;
-        if (ex>clipex) ex=clipex;
-        if (ey>clipey) ey=clipey;
-
-	if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return;
-
-        ptr+=(sx+x_offset)+(sy+y_offset)*xres;
-
-        for (y=sy; y<ey; y++,ptr+=xres-(ex-sx)) {
-                for (x=sx; x<ex; x++,ptr++) {
-			if (ptr-vidptr>=xres*yres || ptr<vidptr) {
-				note("PANIC #3");
-				ptr=vidptr;
-			}
-			col=*ptr;
-			col=scr2rgb[col];
-			
-			r=IGET_R(col);
-			g=IGET_G(col);
-			b=IGET_B(col);
-			r=min(31,r+16);
-			g=min(31,g+16);
-
-			col=IRGB(r,g,b);
-			col=rgb2scr[col];
-
-                        *ptr=col;
-                }
-        }
-
-        dd_unlock_surface(ddbs);
+        hd_shaded_rect(sx,sy,ex,ey,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 void dd_line(int fx,int fy,int tx,int ty,unsigned short col)
 {
-	unsigned short *ptr,val;
-	int dx,dy,x,y,rx,ry;
-
-	if (fx<clipsx) fx=clipsx;
-	if (fy<clipsy) fy=clipsy;
-	if (fx>=clipex) fx=clipex-1;
-	if (fy>=clipey) fy=clipey-1;
-
-	if (tx<clipsx) tx=clipsx;
-	if (ty<clipsy) ty=clipsy;
-	if (tx>=clipex) tx=clipex-1;
-	if (ty>=clipey) ty=clipey-1;
-
-        fx+=x_offset; tx+=x_offset;
-	fy+=y_offset; ty+=y_offset;
-
-	dx=(tx-fx);
-        dy=(ty-fy);
-
-        if (dx==0 && dy==0) return;
-
-	if (abs(dx)>abs(dy)) { dy=dy*1024/abs(dx); dx=dx*1024/abs(dx); }
-        else { dx=dx*1024/abs(dy); dy=dy*1024/abs(dy); }
-
-	x=fx*1024+512;
-	y=fy*1024+512;
-
-	if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return;
-
-	rx=x/1024; ry=y/1024;
-        while (1) {
-		if (rx+ry*xres>=xres*yres || rx+ry*xres<0) {
-			note("PANIC #4B");
-			break;
-		}
-                ptr[rx+ry*xres]=col;
-		
-		x+=dx;
-                y+=dy;
-		rx=x/1024; ry=y/1024;
-		if (rx==tx && ry==ty) break;
-        }
-	
-        dd_unlock_surface(ddbs);
+        hd_draw_line(fx,fy,tx,ty,col,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 void dd_line2(int fx,int fy,int tx,int ty,unsigned short col,unsigned short *ptr)
 {
-	unsigned short val;
-	int dx,dy,x,y,rx,ry;
-
-	if (fx<clipsx) fx=clipsx;
-	if (fy<clipsy) fy=clipsy;
-	if (fx>=clipex) fx=clipex-1;
-	if (fy>=clipey) fy=clipey-1;
-
-	if (tx<clipsx) tx=clipsx;
-	if (ty<clipsy) ty=clipsy;
-	if (tx>=clipex) tx=clipex-1;
-	if (ty>=clipey) ty=clipey-1;
-
-	fx+=x_offset; tx+=x_offset;
-	fy+=y_offset; ty+=y_offset;
-
-	dx=(tx-fx);
-        dy=(ty-fy);
-
-        if (dx==0 && dy==0) return;
-
-	if (abs(dx)>abs(dy)) { dy=dy*1024/abs(dx); dx=dx*1024/abs(dx); }
-        else { dx=dx*1024/abs(dy); dy=dy*1024/abs(dy); }
-
-	x=fx*1024+512;
-	y=fy*1024+512;
-
-	rx=x/1024; ry=y/1024;
-        while (1) {
-		if (rx+ry*xres>=xres*yres || rx+ry*xres<0) {
-			note("PANIC #4B");
-			break;
-		}
-                ptr[rx+ry*xres]=col;
-
-                x+=dx;
-                y+=dy;
-		rx=x/1024; ry=y/1024;
-		if (rx==tx && ry==ty) break;
-        }
+        (void)ptr;
+        hd_draw_line(fx,fy,tx,ty,col,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 void dd_display_strike(int fx,int fy,int tx,int ty)
@@ -2331,101 +2267,7 @@ int dd_textlen(int flags, const char *text, int n)
 
 int dd_drawtext(int sx, int sy, unsigned short int color, int flags, const char *text)
 {
-        unsigned short *ptr,*dst;
-        unsigned char *rawrun;
-        int x,y,start;
-        const char *c;
-        DDFONT *font;
-
-	start=GetTickCount();
-
-	if (flags&DD__SHADEFONT) {
-		if (flags&DD_SMALL) font=fontb_shaded;
-		else if (flags&DD_BIG) font=fontc_shaded;
-		else font=fonta_shaded;		
-	} else if (flags&DD__FRAMEFONT) {
-		if (flags&DD_SMALL) font=fontb_framed;
-		else if (flags&DD_BIG) font=fontc_framed;
-		else font=fonta_framed;
-	} else {
-		if (flags&DD_SMALL) font=fontb;
-		else if (flags&DD_BIG) font=fontc;
-		else font=fonta;
-	}
-
-	if (!font) return 42;
-
-        if (flags&DD_CENTER) {
-                for (x=0,c=text; *c; c++) x+=font[*c].dim;
-                sx-=x/2;
-        } else if (flags&DD_RIGHT) {
-                for (x=0,c=text; *c; c++) x+=font[*c].dim;
-                sx-=x;
-        }
-
-        if (flags&DD_SHADE) {
-                dd_drawtext(sx-1,sy-1,rgb2scr[IRGB(0,0,0)],DT_LEFT|(flags&(DD_SMALL|DD_BIG))|DD__SHADEFONT,text);
-        } else if (flags&DD_FRAME) {
-		dd_drawtext(sx-1,sy-1,rgb2scr[IRGB(0,0,0)],DT_LEFT|(flags&(DD_SMALL|DD_BIG))|DD__FRAMEFONT,text);
-        }
-
-        if (sy>=clipey) return sx;
-
-	if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return sx;
-
-        while (*text && *text!=DDT && sx+font[*text].dim<clipsx) sx+=font[*text++].dim;
-
-        while (*text && *text!=DDT) {
-
-                if (*text<0) { note("PANIC: char over limit"); text++; continue; }
-
-                rawrun=font[*text].raw;
-
-                x=sx;
-                y=sy;
-
-                dst=ptr+(x+x_offset)+(y+y_offset)*xres;
-
-                while (*rawrun!=255) {
-
-                        if (*rawrun==254) {
-                                y++;
-                                x=sx;
-                                rawrun++;
-                                if (y>=clipey) break;
-                                dst=ptr+(x+x_offset)+(y+y_offset)*xres;
-                                continue;
-                        }
-
-                        dst+=*rawrun;
-                        x+=*rawrun;
-
-                        if (x>=clipex) {
-                                while (*rawrun!=255 && *rawrun!=254) rawrun++;
-                                continue;
-                        }
-
-                        rawrun++;
-                        if (x>=clipsx && y>=clipsy) {
-				if (dst-vidptr>xres*yres || dst<vidptr) {
-					note("PANIC #5");
-					dst=vidptr;
-				}
-				*dst=color;
-				tp_cnt++;
-			}
-                }
-
-                if (x>=clipex) break;
-
-                sx+=font[*text++].dim;
-        }
-
-        dd_unlock_surface(ddbs);
-
-	tp_time+=GetTickCount()-start;
-
-        return sx;
+        return hd_draw_text(sx,sy,color,flags,text,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 int dd_drawtext_break(int x,int y,int breakx,unsigned short color,int flags,const char *ptr)
@@ -2454,25 +2296,14 @@ int dd_drawtext_break(int x,int y,int breakx,unsigned short color,int flags,cons
 
 static void dd_pixel_fast(int x,int y,unsigned short col,unsigned short *ptr)
 {
-	if (x<0 || y<0 || x>=800 || y>=600) return;	// !!!! xres yres ???
-	if ((x+x_offset)>=xres || (y+y_offset)>=yres) {
-		note("PANIC 5b - %d,%d %d,%d %X",x,y,x_offset,y_offset,col);
-		return;
-	}
-	
-        ptr[(x+x_offset)+(y+y_offset)*xres]=col;
-	np_cnt++;
+        (void)ptr;
+        hd_draw_pixel(x,y,col,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
+        np_cnt++;
 }
 
 void dd_pixel(int x,int y,unsigned short col)
 {
-	unsigned short *ptr;
-
-	if ((ptr=dd_lock_surface(ddbs))==NULL) return;
-
-        dd_pixel_fast(x,y,col,ptr);
-	
-        dd_unlock_surface(ddbs);
+        hd_draw_pixel(x,y,col,x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 int dd_drawtext_fmt(int sx, int sy, unsigned short int color, int flags, const char *format, ...)
@@ -2718,45 +2549,7 @@ int textdisplay_dy=10;
 
 int dd_drawtext_char(int sx, int sy, int c, unsigned short int color)
 {
-        unsigned short *ptr,*dst;
-        unsigned char *rawrun;
-        int x,y,start;
-
-	if (c>127 || c<0) return 0;
-
-        if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return 0;
-
-        rawrun=textfont[c].raw;
-
-	x=sx;
-        y=sy;
-
-	dst=ptr+(x+x_offset)+(y+y_offset)*xres;
-
-        while (*rawrun!=255) {
-		if (*rawrun==254) {
-			y++;
-			x=sx;
-			rawrun++;
-                        dst=ptr+(x+x_offset)+(y+y_offset)*xres;
-			continue;
-		}
-
-		dst+=*rawrun;
-		//x+=*rawrun;
-                rawrun++;
-
-                if (dst-vidptr>xres*yres || dst<vidptr) {
-			note("PANIC #5");
-			dst=vidptr;
-		}
-		*dst=color;
-		tp_cnt++;		
-	}
-
-        dd_unlock_surface(ddbs);
-
-        return textfont[c].dim;
+        return hd_draw_text_char(sx,sy,c,color,(textfont==fontc),x_offset,y_offset,clipsx,clipsy,clipex,clipey);
 }
 
 int dd_text_len(const char *text)

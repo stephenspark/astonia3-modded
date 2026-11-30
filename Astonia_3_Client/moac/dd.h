@@ -48,6 +48,7 @@ void dd_on_resize(int w, int h);
 void dd_window_to_logical(int wx, int wy, int *lx, int *ly);
 void dd_logical_to_window(int lx, int ly, int *wx, int *wy);
 void dd_toggle_fullscreen(void);
+void dd_toggle_widescreen(void);
 
 void *dd_lock_ptr(void);                // gives access to the back surface
 int dd_unlock_ptr(void);
@@ -65,6 +66,8 @@ int dd_scantext(int x,int y,char *hit);
 int dd_char_len(char c);
 int dd_drawtext_char(int sx, int sy, int c, unsigned short int color);
 void dd_shaded_rect(int sx, int sy, int ex, int ey);
+void dd_text_lineup(void);
+void dd_text_linedown(void);
 void dd_text_pageup(void);
 void dd_text_pagedown(void);
 int dd_text_init_done(void);

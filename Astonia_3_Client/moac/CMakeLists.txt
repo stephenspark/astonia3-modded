@@ -52,6 +52,7 @@ set(MOAC_SOURCES
     client.c
     skill.c
     dd.c
+    hd_render.c
     font.c
     gfx.c
     main.c
@@ -103,3 +104,18 @@ target_link_libraries(moac PRIVATE
     winmm
     comctl32
 )
+
+# Standalone .pak & sound.pak extractor / 2x HD upscaler
+add_executable(pak_tool pak_tool.c)
+target_include_directories(pak_tool PRIVATE
+    "${zlib_SOURCE_DIR}"
+    "${zlib_BINARY_DIR}"
+    "${libpng_SOURCE_DIR}"
+    "${libpng_BINARY_DIR}"
+)
+target_link_libraries(pak_tool PRIVATE zlibstatic png_static)
+if(MSVC)
+    add_custom_command(TARGET pak_tool POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:pak_tool>" "${CMAKE_CURRENT_SOURCE_DIR}/pak_tool.exe"
+    )
+endif()
