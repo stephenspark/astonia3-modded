@@ -3265,6 +3265,11 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         case WM_CHAR:
                                 hd_login_char((unsigned int)wparam);
                                 return 0;
+                        case WM_SYSCHAR:
+                        case WM_SYSKEYUP:
+                                return 0;
+                        case WM_MENUCHAR:
+                                return MAKELRESULT(0, MNC_CLOSE);
                         default:
                                 return DefWindowProc(wnd, msg, wparam, lparam);
                 }
@@ -3326,6 +3331,13 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			if (!(lparam&(1u<<30))) 	// only process VM_CHAR if it is not the result of ALT-num
 				cmd_proc(wparam);
 			return 0;
+
+		case WM_SYSCHAR:
+		case WM_SYSKEYUP:
+			return 0;
+
+		case WM_MENUCHAR:
+			return MAKELRESULT(0, MNC_CLOSE);
 
 		case WM_PAINT:
 			BeginPaint(wnd,&ps);
