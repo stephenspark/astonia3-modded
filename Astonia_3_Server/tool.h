@@ -42,6 +42,7 @@ int die(int cnt,int sides);
 #define DEFAULT_SKILL_MAX		500
 #define DEFAULT_PLAYER_SPEED_BONUS	360
 #define DEFAULT_AUTO_VIP		1
+#define DEFAULT_NO_FOG_OF_WAR		1
 
 extern int exp_multiplier;
 extern int gold_multiplier;
@@ -49,6 +50,7 @@ extern int military_multiplier;
 extern int skill_max;
 extern int player_speed_bonus;
 extern int auto_vip;
+extern int no_fog_of_war;
 
 void init_mod_config(void);
 

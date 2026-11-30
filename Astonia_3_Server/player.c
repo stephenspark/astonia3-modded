@@ -1578,15 +1578,19 @@ static void player_map(int nr)
 			else if (ch[cn].flags&CF_INFRARED) { light=max(32,light); flags=0; }
 			else flags=0;
 
-			if (light<1) {
-				//if (map[m].ch==cn) light=1;	// make player visible to himself all the time
-				if (abs(x-DIST)<2 && abs(y-DIST)<2) light=1;
-				else if (ch[cn].prof[P_DARK]>=30) { light=1; dark=1; }
-				else if (ch[cn].prof[P_LIGHT]>=30) { light=1; dark=2; }
-                                else { flags=0; goto skip; }
-			}
+			if (no_fog_of_war) {
+				if (!map[m].gsprite && !map[m].fsprite && !map[m].it && !map[m].ch) { flags=0; goto skip; }
+				if (light<1) light=1;
+			} else {
+				if (light<1) {
+					if (abs(x-DIST)<2 && abs(y-DIST)<2) light=1;
+					else if (ch[cn].prof[P_DARK]>=30) { light=1; dark=1; }
+					else if (ch[cn].prof[P_LIGHT]>=30) { light=1; dark=2; }
+					else { flags=0; goto skip; }
+				}
 
-			if (!fast_los(cn,x+xoff,y+yoff)) { flags=0; goto skip; }
+				if (!fast_los(cn,x+xoff,y+yoff)) { flags=0; goto skip; }
+			}
 
 			light=trans_light(light);
 			flags|=CMF_VISIBLE|light;
@@ -1594,7 +1598,7 @@ static void player_map(int nr)
 			if (map[m].flags&MF_UNDERWATER) flags|=CMF_UNDERWATER;
 
                         // character
-			if ((co=map[m].ch) && char_see_char(cn,co)) {
+			if ((co=map[m].ch) && (no_fog_of_war ? (!(ch[co].flags&CF_INVISIBLE) && char_see_char_nolos(cn,co)) : char_see_char(cn,co))) {
 				if (cmap[c].cn!=co || cmap[c].csprite!=ch[co].sprite) {
 					buf10[3]|=1;
 					*(unsigned int*)(buf10+p10)=cmap[c].csprite=ch[co].sprite; p10+=4;
@@ -1717,7 +1721,7 @@ static void player_map(int nr)
 				}
 				
 				// item
-				if ((in=map[m].it) && char_see_item(cn,in)) {
+				if ((in=map[m].it) && (no_fog_of_war ? (it[in].flags && !it[in].carried && (!(it[in].flags&IF_FRONTWALL) || char_see_item(cn,in))) : char_see_item(cn,in))) {
 					isprite=it[in].sprite;
 					if (it[in].flags&IF_TAKE) flags|=CMF_TAKE;
 					if (it[in].flags&IF_USE) flags|=CMF_USE;

@@ -48,6 +48,7 @@ services:
       SKILL_MAX: ${SKILL_MAX:-500}
       PLAYER_SPEED_BONUS: ${PLAYER_SPEED_BONUS:-360}
       AUTO_VIP: ${AUTO_VIP:-1}
+      NO_FOG_OF_WAR: ${NO_FOG_OF_WAR:-1}
       # Space-separated list of area IDs to boot (34 playable areas by default)
       AREAS: ${AREAS:-1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 22 23 24 25 26 28 29 30 31 32 33 34 36 37}
     ports:

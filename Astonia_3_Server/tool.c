@@ -70,6 +70,7 @@ int military_multiplier = DEFAULT_MILITARY_MULTIPLIER;
 int skill_max = DEFAULT_SKILL_MAX;
 int player_speed_bonus = DEFAULT_PLAYER_SPEED_BONUS;
 int auto_vip = DEFAULT_AUTO_VIP;
+int no_fog_of_war = DEFAULT_NO_FOG_OF_WAR;
 
 static int parse_env_int(const char *name, int fallback, int min_val, int max_val)
 {
@@ -96,9 +97,10 @@ void init_mod_config(void)
 	skill_max           = parse_env_int("SKILL_MAX",           DEFAULT_SKILL_MAX,          50, 10000);
 	player_speed_bonus  = parse_env_int("PLAYER_SPEED_BONUS",  DEFAULT_PLAYER_SPEED_BONUS,  0,  2000);
 	auto_vip            = parse_env_int("AUTO_VIP",            DEFAULT_AUTO_VIP,            0,     1);
+	no_fog_of_war       = parse_env_int("NO_FOG_OF_WAR",       DEFAULT_NO_FOG_OF_WAR,       0,     1);
 
-	xlog("Mod config: EXP_MULTIPLIER=%d GOLD_MULTIPLIER=%d MILITARY_MULTIPLIER=%d SKILL_MAX=%d PLAYER_SPEED_BONUS=%d AUTO_VIP=%d",
-	     exp_multiplier, gold_multiplier, military_multiplier, skill_max, player_speed_bonus, auto_vip);
+	xlog("Mod config: EXP_MULTIPLIER=%d GOLD_MULTIPLIER=%d MILITARY_MULTIPLIER=%d SKILL_MAX=%d PLAYER_SPEED_BONUS=%d AUTO_VIP=%d NO_FOG_OF_WAR=%d",
+	     exp_multiplier, gold_multiplier, military_multiplier, skill_max, player_speed_bonus, auto_vip, no_fog_of_war);
 }
 #include "prof.h"
 #include "act.h"

@@ -74,7 +74,7 @@ struct z_stream_s zs;
 #define Q_SIZE        16
 struct queue
 {
-        unsigned char buf[65536];
+        unsigned char buf[131072];
         int size;
 };
 

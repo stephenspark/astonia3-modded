@@ -15,6 +15,7 @@ Added RCS tags
 #include <stdlib.h>
 #include "server.h"
 #include "los.h"
+#include "tool.h"
 #include "log.h"
 #include "date.h"
 #include "btrace.h"
@@ -52,6 +53,7 @@ int char_see_char_nolos(int cn,int co)
 	
 	if (ch[cn].prof[P_DARK]>=30 && (ch[co].flags&CF_ALIVE)) light=max(32,light);
 	if (ch[cn].prof[P_LIGHT]>=30 && (ch[co].flags&CF_UNDEAD)) light=max(32,light);
+	if (no_fog_of_war && (ch[cn].flags&CF_PLAYER) && light<1) light=1;
 	
         if (!light && (abs(ch[cn].x-ch[co].x)>1 || abs(ch[cn].y-ch[co].y)>1)) return 0;
 
