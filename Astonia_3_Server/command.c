@@ -64,6 +64,7 @@
 #include <ctype.h>
 
 #include "server.h"
+#include "companion.h"
 #include "talk.h"
 #include "log.h"
 #include "tool.h"
@@ -2517,6 +2518,10 @@ int command(int cn,char *ptr)	// 1=ok, 0=repeat
 		else log_char(cn,LOG_SYSTEM,0,"Trial Account");
 		
                 return 1;
+	}
+
+	if ((len=cmdcmp(ptr,"companion",4))) {
+		return cmd_companion(cn,ptr+len);
 	}
 
 	if ((len=cmdcmp(ptr,"clanlog",7))) {

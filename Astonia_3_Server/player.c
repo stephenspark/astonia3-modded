@@ -47,6 +47,7 @@
 #include <netinet/in.h>
 
 #include "server.h"
+#include "drvlib.h"
 #include "do.h"
 #include "log.h"
 #include "io.h"
@@ -1639,7 +1640,13 @@ static void player_map(int nr)
 						*(unsigned short*)(buf+8)=ch[co].c3;
 					}
 					*(unsigned char*)(buf+10)=get_char_clan(co);
-					*(unsigned char*)(buf+11)=get_pk_relation(cn,co);
+					{
+						unsigned char pkr = (unsigned char)get_pk_relation(cn,co);
+						if (pkr == 0 && (ch[co].driver == CDR_COMPANION || (ch[co].flags & (CF_NOATTACK | CF_IMMORTAL | CF_PLAYERLIKE | CF_NOPLRATT)))) {
+							pkr = 6; /* Friendly NPC / Companion marker for modded client */
+						}
+						*(unsigned char*)(buf+11)=pkr;
+					}
 					buf[12]=len;
 					
 					memcpy(buf+13,tmp,len);

@@ -188,6 +188,7 @@
 #define CDR_ARKHATACLERK	150	// arkhata
 #define CDR_ARKHATAPRISON	151	// arkhata
 #define CDR_KRENACH		152	// arkhata
+#define CDR_COMPANION		180	// solo AI companion / mercenary driver
 
 #define CDR_MONK_WORKER         186     // monk nomads plain (the ones to protect)
 #define CDR_MONK_GOVIDA         187     // monk nomads plain (end of salt mine quest)

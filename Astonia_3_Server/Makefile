@@ -47,7 +47,7 @@ OBJS=.obj/server.o .obj/io.o .obj/libload.o .obj/tool.o .obj/sleep.o \
 .obj/prof.o .obj/motd.o .obj/ignore.o .obj/tell.o .obj/clanlog.o \
 .obj/respawn.o .obj/poison.o .obj/swear.o .obj/lab.o \
 .obj/consistency.o .obj/btrace.o .obj/club.o .obj/teufel_pk.o \
-.obj/questlog.o .obj/badip.o
+.obj/questlog.o .obj/badip.o .obj/companion.o
 
 
 # ------- Server -----
@@ -69,6 +69,9 @@ server:	$(OBJS)
 	
 .obj/questlog.o:	questlog.c server.h log.h talk.h direction.h create.h skill.h player.h tool.h
 	$(CC) $(CFLAGS) -o .obj/questlog.o -c questlog.c
+
+.obj/companion.o:	companion.c companion.h server.h log.h notify.h direction.h do.h path.h drdata.h see.h death.h talk.h effect.h map.h create.h drvlib.h tool.h spell.h libload.h skill.h sector.h
+	$(CC) $(CFLAGS) -o .obj/companion.o -c companion.c
 
 .obj/depot.o:		depot.c server.h log.h talk.h direction.h create.h skill.h player.h depot.h
 	$(CC) $(CFLAGS) -o .obj/depot.o -c depot.c

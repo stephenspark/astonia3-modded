@@ -41,6 +41,7 @@ Added RCS tags
 #include "libload.h"
 #include "drvlib.h"
 #include "talk.h"
+#include "companion.h"
 
 #define MAXLIB	100
 #define MAXDRV	200
@@ -182,6 +183,7 @@ int char_driver(int nr,int type,int cn,intptr_t ret,int last_action)
 	int n,val=0;
 
         if (nr==0) { if (type==0) player_driver(cn,(int)ret,last_action); return 1; }
+        if (nr==CDR_COMPANION) return companion_char_driver(type,cn,(int)ret,last_action);
 
 	if (nr<0 || nr>=MAXDRV) {
 		elog("ERROR: Character driver %d out of bounds",nr);

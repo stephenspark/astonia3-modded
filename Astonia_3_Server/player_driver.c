@@ -50,6 +50,7 @@ Added RCS tags
 #include "database.h"
 #include "lostcon.h"
 #include "path.h"
+#include "companion.h"
 
 static void insert_queue(int nr,int ac,int ac1,int ac2)
 {
@@ -319,6 +320,11 @@ struct tutorial_ppd
 
 void tutorial(int cn,int nr,struct tutorial_ppd *ppd)
 {
+	const char *env = getenv("ENABLE_TUTORIALS");
+	if (!env || atoi(env) == 0) {
+		ppd->timer = realtime;
+		return;
+	}
 	struct area1_ppd *ppd2;
 	int in,n,tmp,f;
 	char *sk=NULL;
@@ -707,6 +713,9 @@ void player_driver(int cn,int ret,int last_action)
 	}
 
 	area_sound(cn);
+	if ((ticker % TICKS) == (cn % TICKS)) {
+		companion_tick_owner(cn);
+	}
 
 	lppd=set_data(cn,DRD_LOSTCON_PPD,sizeof(struct lostcon_ppd));
 
@@ -739,6 +748,11 @@ void player_driver(int cn,int ret,int last_action)
 		}
 
 		if (msg->type==NT_NPC && msg->dat1==NTID_TUTORIAL) {
+			const char *env_tut = getenv("ENABLE_TUTORIALS");
+			if (!env_tut || atoi(env_tut) == 0) {
+				remove_message(cn,msg);
+				continue;
+			}
 			//say(cn,"got dat2=%d, dat=%s, diff1=%d, cnt=%d, diff2=%d",msg->dat2,ch[msg->dat3].name,realtime-ppd->timer,ppd->give_cnt,realtime-ppd->give_last);
 			if (msg->dat2==0 && msg->dat3==cn && realtime-ppd->timer>10 && ppd->give_cnt<3 && realtime-ppd->give_last>TF_TIMEOUT && has_item(cn,IID_AREA1_WOODPOTION)) {
 				log_char(cn,LOG_SYSTEM,0,"#Now would be a good time to hand Lydia the potion you found. Hold down SHIFT and left-click on the potion. Then hold down CTRL (and release shift) and left-click on Lydia.");

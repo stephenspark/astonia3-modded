@@ -45,6 +45,7 @@
 #include <math.h>
 
 #include "server.h"
+#include "companion.h"
 #include "log.h"
 #include "timer.h"
 #include "map.h"
@@ -276,6 +277,11 @@ int kill_char(int cn,int co)
 {
 	int val;
 
+	if (co && ch[co].driver==CDR_COMPANION) {
+		int owner=companion_get_owner(co);
+		if (owner) co=owner;
+	}
+
 	log_player_death(cn,"kill",1);
 	
 	char_driver(ch[cn].driver,CDT_DEAD,cn,co,0);
@@ -319,6 +325,10 @@ int kill_char(int cn,int co)
 // OR an error happened.
 static int transfer_to_restarea(int cn)
 {
+		if (ch[cn].driver==CDR_COMPANION) {
+		remove_destroy_char(cn);
+		return 1;
+	}
 	if (ch[cn].flags&CF_PLAYERLIKE) {
 		teleport_char_driver(cn,ch[cn].restx,ch[cn].resty);
 		return 0;
