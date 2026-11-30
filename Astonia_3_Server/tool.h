@@ -36,6 +36,12 @@ int get_surround_attack_skill(int cn);
 int get_parry_skill(int cn);
 int die(int cnt,int sides);
 
+#define EXP_MULTIPLIER		100
+#define GOLD_MULTIPLIER		50
+#define MILITARY_MULTIPLIER	50
+#define SKILL_MAX		500
+#define PLAYER_SPEED_BONUS	360
+
 int exp2level(int val);
 int level2exp(int level);
 void give_exp(int cn,int val);

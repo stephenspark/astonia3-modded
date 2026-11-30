@@ -690,9 +690,12 @@ void platoon_exp(int cn,int cm,int amount,int pts,struct farmy_ppd *ppd)
 	give_exp(cm,min(level_value(ch[cm].level)/5,amount*4));
 
 	ppd2=set_data(cm,DRD_MILITARY_PPD,sizeof(struct military_ppd));
+	if (pts>0) pts*=MILITARY_MULTIPLIER;
 	ppd2->military_pts+=pts;
+	if (ppd2->military_pts>100000000) ppd2->military_pts=100000000;
 	
 	rank=cbrt(ppd2->military_pts);
+	if (rank>23) rank=23;
 	if (rank<24 && rank>get_army_rank_int(cm)) {
 		set_army_rank(cm,rank);
 		say(cn,"You've been promoted to %s. Congratulations, %s!",get_army_rank_string(cm),ch[cm].name);

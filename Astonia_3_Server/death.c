@@ -463,7 +463,12 @@ int die_char(int cn,int co,int ispk)
 			ch[cn].citem=0;
 		}
 		if (ch[cn].gold) {
-			in=create_money_item(ch[cn].gold);
+			long long drop_gold=ch[cn].gold;
+			if (!(ch[cn].flags&CF_PLAYER) && drop_gold>0) {
+				drop_gold*=GOLD_MULTIPLIER;
+				if (drop_gold>100000000LL) drop_gold=100000000LL;
+			}
+			in=create_money_item((int)drop_gold);
 			if (in) {
 				if (!add_item_container(ct,in,-1)) {
 					free_item(in);

@@ -613,7 +613,17 @@ int check_levelup(int cn)
 // MUST USE
 void give_exp(int cn,int val)
 {
-        if (ch[cn].exp<200*200*200*200) ch[cn].exp+=val;
+	long long new_exp;
+
+        if (ch[cn].exp<200*200*200*200) {
+		if (val>0) new_exp=(long long)ch[cn].exp+(long long)val*EXP_MULTIPLIER;
+		else new_exp=(long long)ch[cn].exp+val;
+
+		if (new_exp>200LL*200*200*200) new_exp=200LL*200*200*200;
+		if (new_exp<0) new_exp=0;
+
+		ch[cn].exp=(unsigned int)new_exp;
+	}
 
 	check_levelup(cn);
 }

@@ -530,18 +530,22 @@ void military_master_driver(int cn,int ret,int lastact)
 				give_exp_bonus(co,ppd->mis[n].exp);
 
 				if (ch[co].prof[P_MERCENARY]) {
-					ch[co].gold+=ppd->mis[n].exp/5;
+					long long pay=(long long)(ppd->mis[n].exp/5)*GOLD_MULTIPLIER;
+					if (pay>100000000LL) pay=100000000LL;
+					ch[co].gold+=(int)pay;
 					ch[co].flags|=CF_ITEMS;
-					say(cn,"Well done, %s. You've solved your mission! Your pay is %.2fG.",ch[co].name,ppd->mis[n].exp/500.0);
+					say(cn,"Well done, %s. You've solved your mission! Your pay is %.2fG.",ch[co].name,pay/100.0);
 
-					pts=ppd->mis[n].pts+ppd->mis[n].pts/2+ppd->mis[n].pts*ch[cn].prof[P_MERCENARY]*3/100+1;
+					pts=(ppd->mis[n].pts+ppd->mis[n].pts/2+ppd->mis[n].pts*ch[cn].prof[P_MERCENARY]*3/100+1)*MILITARY_MULTIPLIER;
                                         ppd->military_pts+=pts;
+                                        if (ppd->military_pts>100000000) ppd->military_pts=100000000;
                                         dat->storage_data.pts_given[n]+=ppd->mis[n].pts;
 				} else {
 					say(cn,"Well done, %s. You've solved your mission!",ch[co].name);
 					
-					pts=ppd->mis[n].pts+ppd->mis[n].pts/2;
+					pts=(ppd->mis[n].pts+ppd->mis[n].pts/2)*MILITARY_MULTIPLIER;
                                         ppd->military_pts+=pts;
+                                        if (ppd->military_pts>100000000) ppd->military_pts=100000000;
 					dat->storage_data.pts_given[n]+=ppd->mis[n].pts;
 				}
 
@@ -551,6 +555,7 @@ void military_master_driver(int cn,int ret,int lastact)
 				dlog(cn,0,"Got %d mil exp, %d normal exp for solving a mission",ppd->mis[n].exp,pts);
 
 				rank=cbrt(ppd->military_pts);
+				if (rank>24) rank=24;
 				if (rank<25 && rank>get_army_rank_int(co)) {
 					char buf[256];
 

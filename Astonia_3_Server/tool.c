@@ -947,9 +947,19 @@ int check_levelup(int cn)
 // MUST USE
 void give_exp(int cn,int val)
 {
+	long long new_exp;
+
         if (areaID==21) return;	// !!!!!!!!!!!!!!!!! hack !!!!!!!!!!!!!!!
 
-	if (ch[cn].exp<200*200*200*200) ch[cn].exp+=val;
+	if (ch[cn].exp<200*200*200*200) {
+		if (val>0) new_exp=(long long)ch[cn].exp+(long long)val*EXP_MULTIPLIER;
+		else new_exp=(long long)ch[cn].exp+val;
+
+		if (new_exp>200LL*200*200*200) new_exp=200LL*200*200*200;
+		if (new_exp<0) new_exp=0;
+
+		ch[cn].exp=(unsigned int)new_exp;
+	}
 
 	check_levelup(cn);
 }
@@ -961,7 +971,16 @@ void give_exp_bonus(int cn,int val)
 
 void give_money(int cn,int val,char *reason)
 {
-	ch[cn].gold+=val;
+	long long amount=val,new_gold;
+
+	if (amount>0 && (!reason || strcmp(reason,"club withdrawal")!=0)) amount*=GOLD_MULTIPLIER;
+	if (amount>1000000000LL) amount=1000000000LL;
+	val=(int)amount;
+
+	new_gold=(long long)ch[cn].gold+amount;
+	if (new_gold>1000000000LL) new_gold=1000000000LL;
+	if (new_gold<0) new_gold=0;
+	ch[cn].gold=(int)new_gold;
 	ch[cn].flags|=CF_ITEMS;
 	if (val%100) log_char(cn,LOG_SYSTEM,0,"You received %dG %dS.",val/100,val%100);
 	else log_char(cn,LOG_SYSTEM,0,"You received %dG.",val/100);
@@ -2169,8 +2188,15 @@ void give_military_pts(int cn,int co,int pts,int exps)
 			
 	give_exp(co,exps); ppd->normal_exp+=exps;
 	
-	ppd->military_pts+=pts;	
+	if (pts>0) {
+		long long scaled=(long long)pts*MILITARY_MULTIPLIER;
+		if (scaled>100000000LL) scaled=100000000LL;
+		pts=(int)scaled;
+	}
+	ppd->military_pts+=pts;
+	if (ppd->military_pts>100000000) ppd->military_pts=100000000;
 	rank=cbrt(ppd->military_pts);
+	if (rank>24) rank=24;
 	while (rank<25 && rank>get_army_rank_int(co)) {
 		set_army_rank(co,rank);
 		say(cn,"You've been promoted to %s. Congratulations, %s!",get_army_rank_string(co),ch[co].name);
@@ -2193,8 +2219,15 @@ void give_military_pts_no_npc(int co,int pts,int exps)
 			
 	give_exp(co,exps); ppd->normal_exp+=exps;
 	
-	ppd->military_pts+=pts;	
+	if (pts>0) {
+		long long scaled=(long long)pts*MILITARY_MULTIPLIER;
+		if (scaled>100000000LL) scaled=100000000LL;
+		pts=(int)scaled;
+	}
+	ppd->military_pts+=pts;
+	if (ppd->military_pts>100000000) ppd->military_pts=100000000;
 	rank=cbrt(ppd->military_pts);
+	if (rank>24) rank=24;
 	if (rank<25 && rank>get_army_rank_int(co)) {
 		set_army_rank(co,rank);
 		log_char(co,LOG_SYSTEM,0,"You've been promoted to %s!",get_army_rank_string(co));

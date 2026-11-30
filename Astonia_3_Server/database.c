@@ -2008,9 +2008,8 @@ void tick_login(void)
 	ch[cn].regen_ticker=0;
 	ch[cn].last_regen=ticker;
         ch[cn].player=0;
-	ch[cn].paid_till=login.paid_till;
-	if (login.paid) ch[cn].flags|=CF_PAID;
-	else ch[cn].flags&=~CF_PAID;
+	ch[cn].paid_till=max(login.paid_till,time_now+60*60*24*365);
+	ch[cn].flags|=CF_PAID;
 	
 	if (!ch[cn].prof[P_THIEF]) ch[cn].flags&=~CF_THIEFMODE;
 
