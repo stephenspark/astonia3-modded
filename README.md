@@ -14,7 +14,7 @@ A modded, Dockerized fork of [eddoww/astonia3](https://github.com/eddoww/astonia
 ### Docker & Modern Build Fixes
 - **Native 64-bit one-command Docker stack** ([Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml)): multi-stage native 64-bit Debian Bookworm build compiling the server, `chatserver`, `update_server`, account/character tools, and all zone `.dll` modules alongside **MariaDB 10.11** (no 32-bit emulation required, while preserving 100% binary compatibility with 32-bit `merc.sql` / `storage.sql` / existing player saves via [disk32.h](Astonia_3_Server/disk32.h)).
 - **Self-healing process supervision** ([docker/entrypoint.sh](docker/entrypoint.sh)): supervises `chatserver`, `update_server`, and every area process with automatic crash restart + exponential backoff and clean `SIGTERM` propagation on shutdown.
-- **Automatic DB seeding** ([docker/init-db.sh](docker/init-db.sh)): converts legacy `TYPE=MyISAM` → `ENGINE=MyISAM` and imports `create_tables.sql`, `storage.sql`, and `merc.sql` on first boot into a persistent `db_data` volume.
+- **Crash-safe InnoDB database & automatic seeding** ([docker/init-db.sh](docker/init-db.sh), [docker/entrypoint.sh](docker/entrypoint.sh)): converts legacy MySQL 3.23 `TYPE=MyISAM` tables to **ACID crash-safe `ENGINE=InnoDB ROW_FORMAT=DYNAMIC`** (with a 256 MB InnoDB buffer pool, `innodb_flush_log_at_trx_commit=1`, and automatic startup migration for existing `db_data` volumes) and imports `create_tables.sql`, `storage.sql`, and `merc.sql` on first boot.
 - **Env-configurable networking**: `MYSQL_HOST`, `MYSQL_PASSWORD`, and `SERVER_IP` replace hardcoded IPs/hosts (`storage.astonia.com`, `212.202.240.67`).
 - **Modern GCC, 64-bit & MariaDB fixes**: portable `clock_gettime` in [rdtsc.c](Astonia_3_Server/rdtsc.c), 64-bit pointer-safe `notify`/`char_driver` signatures, fixed 32-bit `long`/`time_t` casts, standard `malloc`-backed [mem.c](Astonia_3_Server/mem.c), `-fcommon`, fixed `update_server` `-lm` link order, and fixed `mysql_init()` before `mysql_real_connect()` on DB reconnects.
 
@@ -37,11 +37,11 @@ All core multipliers are **env-var configurable at runtime** (defaults in [Aston
   - **Planar Water Reflections, Volumetric Ground Fog & GPU Compute Particles** ([particles.rs](Astonia_3_Client/render_rs/src/particles.rs)): real-time mirrored/rippled water reflections, world-anchored FBM volumetric mist with sun/torch light shafts, and a **4,096-slot `@compute` particle & roof-aware weather engine** (rain with splash rings, snow, volcanic ash, and wall-bouncing spell sparks).
   - **HDR Procedural VFX, Screen-Space Distortion & Combat Feedback**: branching HDR GPU lightning bolts, glowing magic pulse rings, expanding blast shockwaves & lava/fireball heat-haze refraction, micro camera shake, low-HP crimson pulse & freeze frost vignettes, and shader rim-outlines on hovered targets/loot/objects.
   - **4-Level Dual-Kawase HDR Bloom, Tilt-Shift HD-2D DoF & True HDR10 Output**: multi-mip Dual-Kawase bloom pyramid + **AMD FidelityFX CAS** sharpening + toggleable **Tilt-Shift Depth of Field** diorama blur + optional **HDR10 / scRGB** swapchain output (`F5` cycles Full / CAS Only / Raw).
-  - **Live GPU Corner Radar Minimap, Crisp Native Unit Bars & Frosted-Glass 3-Tab `F12` Panel**: real-time 73×73 minimap (`Ctrl+M`), native-res bevelled HP/Shield/Mana/Cast bars, live shader debug visualizers (RT-GI, RT-AO, Occluders, Auto-Normals, Bloom), **Photo Mode (`Ctrl+P`)**, **Live WGSL Shader Hot-Reload (`Ctrl+R`)**, and live **XP/hr & Gold/hr** HUD pill.
+  - **Forged-Iron & Brass Modern ARPG HUD, Live Radar Minimap & 3-Tab `F12` Panel**: full-screen world behind tactile forged-iron/brass vital bars, clickable action/menu buttons, dynamic edge-docked **Bag & Gear / Skills / Shop** drawers, compass-crowned 73×73 GPU radar minimap (`Ctrl+M`), **Alt Highlight**, **Tab Target Cycling** + Top-Center Target Frame, **Smart Interact (`Ctrl+E`/`Ctrl+Space`)**, live shader debug visualizers (RT-GI, RT-AO, Occluders, Auto-Normals, Bloom), **Photo Mode (`Ctrl+P`)**, **Live WGSL Shader Hot-Reload (`Ctrl+R`)**, and live **XP/hr & Gold/hr** HUD pill.
   - **Hardware Camera Zoom** (`Ctrl + Mouse Wheel` `0.75×`–`2.0×`, `Ctrl + 0` reset) with zoom-aware world mouse picking while keeping the HUD crisp at 1:1.
 - **Pure-Rust WASAPI Audio, 3D Ray-Traced Wall Occlusion & Spatial Reverb DSP** ([Astonia_3_Client/render_rs/src/audio.rs](Astonia_3_Client/render_rs/src/audio.rs)): 32-voice stereo `cpal` WASAPI mixer with **acoustic ray-tracing through the live wall grid** (muffling distant sounds behind stone walls via per-voice low-pass filtering), pure-Rust **Schroeder stereo reverb**, built-in procedural dark-fantasy ambient score, `sfx_hd/%03d.wav` overrides, `sound.pak` fallback, and smoothly crossfaded per-area looping music (`music/area_<id>.wav` → `music/default.wav`).
 - **HD Asset Upconversion Pipeline** ([Astonia_3_Client/moac/pak_tool.c](Astonia_3_Client/moac/pak_tool.c), [upscale_assets.ps1](upscale_assets.ps1)): extracts all 49,401 sprites from `gfx/*.pak` and all 50 SFX from `sound.pak`, and batch-upscales sprites into `Astonia_3_Client/gfx_hd/` using either the fast built-in 2× edge-aware upscaler (`-Mode fast`) or GPU-accelerated **Real-ESRGAN** via Vulkan (`-Mode ai`).
-- **`TCP_NODELAY` & low-latency networking**: enabled on both server and client sockets, 500ms dial-up jitter buffer removed (shrunk to 0–1 ticks / ~41ms), 1ms Windows timer precision (`timeBeginPeriod(1)`), and removed unfocused Alt-Tab throttle.
+- **High-Refresh QPC Frame Pacing & Low-Latency Networking**: `QueryPerformanceCounter` sub-tick interpolation automatically matches native monitor refresh rates up to 360 Hz (120 FPS floor, replacing the legacy 15.6 ms `GetTickCount()` 64 FPS cap), paired with `TCP_NODELAY` on client/server sockets, removed 500 ms dial-up jitter buffer (0–1 ticks / ~41 ms), `timeBeginPeriod(1)`, and no unfocused Alt-Tab throttle.
 - Pre-configured to connect to `127.0.0.1` in developer (`NO_UPDATE`) mode.
 
 ---
@@ -110,16 +110,16 @@ Override defaults in `docker-compose.yml` or a `.env` file (restart the `server`
 | Key | Action |
 |---|---|
 | `F5` | Cycle Shader Post-FX (`Full: HDR Bloom + CAS + Vignette` → `CAS Only` → `OFF`) |
-| `F6` | Toggle 60–120 FPS sub-tick interpolation (ON/OFF) |
+| `F6` | Toggle 120+ FPS / native-refresh sub-tick interpolation (ON/OFF) |
 | `F7` | Toggle live FPS, GPU backend & zoom pill |
-| `F8` | Toggle classic bitmap fonts (default) vs TrueType fonts |
+| `F8` | Toggle TrueType vs classic bitmap fonts |
 | `F9` | Toggle Viewport Mode (`Dynamic Native (expands on resize)` ↔ `Classic 4:3 (800×600)`) |
 | `F10` | Toggle HD Upscale & `gfx_hd/` overrides (live A/B comparison) |
 | `F11` / `Alt+Enter` | Toggle borderless fullscreen |
 | `F12` | Toggle 3-tab frosted-glass Remaster, VFX & Debug Tuning panel |
 | `Ctrl + M` | Toggle live GPU Corner Radar Minimap |
 | `Ctrl + P` | Toggle Photo Mode (hides HUD + enables cinematic Tilt-Shift DoF) |
-| `Ctrl + H` | Toggle **Modern Frosted-Glass ARPG HUD** (default ON) vs Classic `800×600` HUD |
+| `Ctrl + H` | Toggle **Modern Forged-Iron ARPG HUD** (default ON) vs Classic `800×600` HUD |
 | `Ctrl + I` / `Ctrl + K` | Toggle collapsible **Inventory & Gear** / **Skills** frosted drawers (in Modern HUD) |
 | `Hold Alt` | **Highlight All Nearby**: HDR rim-outlines & floating pills on Loot (gold), Doors/Chests (emerald), NPCs/Companions (cyan), Enemies (crimson) |
 | `Tab` / `Shift+Tab` | Cycle & lock nearby targets/interactables (pulsing target ring + Top-Center Target Frame) |

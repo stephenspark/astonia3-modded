@@ -4174,59 +4174,99 @@ void main_exit(void)
         exit_game();
 }
 
-void flip_at(unsigned int t)
+static double hi_res_ms(void)
+{
+	static LARGE_INTEGER freq = {0};
+	LARGE_INTEGER qpc_now;
+	if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&qpc_now);
+	return (double)qpc_now.QuadPart * 1000.0 / (double)freq.QuadPart;
+}
+
+static double get_target_frame_ms(void)
+{
+	static double cached_ms = 0.0;
+	if (cached_ms <= 0.0) {
+		DEVMODE dm;
+		int hz = 120;
+		ZeroMemory(&dm, sizeof(dm));
+		dm.dmSize = sizeof(dm);
+		if (EnumDisplaySettings(NULL, ENUM_CURRENT_SETTINGS, &dm)) {
+			if (dm.dmDisplayFrequency >= 120 && dm.dmDisplayFrequency <= 360) {
+				hz = (int)dm.dmDisplayFrequency;
+			}
+		}
+		cached_ms = 1000.0 / (double)hz;
+	}
+	return cached_ms;
+}
+
+static void flip_at_ms(double target_ms)
 {
 	MSG msg;
-	unsigned int tnow, last_render;
-	LARGE_INTEGER qpc_freq, qpc_start, qpc_now;
-	double tick_ms = (double)MPT;
+	double tick_start_ms = hi_res_ms();
+	double tick_span_ms = target_ms - tick_start_ms;
+	double frame_ms = get_target_frame_ms();
+	double next_render_ms;
+
+	if (tick_span_ms < 1.0) tick_span_ms = (double)MPT;
 
 	/* Present the base tick frame immediately */
 	dd_flip();
 
 	if (!hd_interp_enabled || sockstate != 4) {
 		hd_subtick_alpha = 0.0f;
-		do {
+		while (!quit) {
+			double now_ms, rem_ms;
 			while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
 				TranslateMessage(&msg);
 				DispatchMessage(&msg);
 			}
-			tnow = GetTickCount();
-			if (t > tnow) Sleep(1);
+			now_ms = hi_res_ms();
+			rem_ms = target_ms - now_ms;
+			if (rem_ms <= 0.0) break;
+			if (rem_ms > 2.0) Sleep(1);
+			else SwitchToThread();
 #ifdef DOSOUND
 			sound_mood();
 #endif
-		} while (t > tnow && !quit);
+		}
 		return;
 	}
 
-	QueryPerformanceFrequency(&qpc_freq);
-	QueryPerformanceCounter(&qpc_start);
-	last_render = GetTickCount();
+	next_render_ms = tick_start_ms + frame_ms;
 
-	/* Smooth 60-120 FPS sub-tick interpolation between 24Hz server ticks */
+	/* Smooth 120+ FPS (or native monitor refresh) sub-tick interpolation between 24Hz server ticks */
 	while (!quit) {
+		double now_ms, rem_tick_ms, rem_frame_ms, wait_ms;
+
 		while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
 			TranslateMessage(&msg);
 			DispatchMessage(&msg);
 		}
-		tnow = GetTickCount();
-		if (tnow >= t) break;
 
-		if (tnow - last_render >= 8) {
-			double elapsed_ms;
-			QueryPerformanceCounter(&qpc_now);
-			elapsed_ms = (double)(qpc_now.QuadPart - qpc_start.QuadPart) * 1000.0 / (double)qpc_freq.QuadPart;
-			hd_subtick_alpha = (float)(elapsed_ms / tick_ms);
-			if (hd_subtick_alpha < 0.0f) hd_subtick_alpha = 0.0f;
-			if (hd_subtick_alpha > 0.98f) hd_subtick_alpha = 0.98f;
+		now_ms = hi_res_ms();
+		rem_tick_ms = target_ms - now_ms;
+		if (rem_tick_ms <= 0.0) break;
 
-			set_cmd_states();
-			display();
-			dd_flip();
-			last_render = tnow;
+		rem_frame_ms = next_render_ms - now_ms;
+		if (rem_frame_ms <= 0.0) {
+			if (rem_tick_ms > frame_ms * 0.35) {
+				double elapsed_ms = now_ms - tick_start_ms;
+				hd_subtick_alpha = (float)(elapsed_ms / tick_span_ms);
+				if (hd_subtick_alpha < 0.0f) hd_subtick_alpha = 0.0f;
+				if (hd_subtick_alpha > 0.98f) hd_subtick_alpha = 0.98f;
+
+				set_cmd_states();
+				display();
+				dd_flip();
+			}
+			next_render_ms += frame_ms;
+			if (next_render_ms < now_ms) next_render_ms = now_ms + frame_ms;
 		} else {
-			Sleep(1);
+			wait_ms = (rem_frame_ms < rem_tick_ms) ? rem_frame_ms : rem_tick_ms;
+			if (wait_ms > 2.0) Sleep(1);
+			else SwitchToThread();
 		}
 #ifdef DOSOUND
 		sound_mood();
@@ -4236,15 +4276,22 @@ void flip_at(unsigned int t)
 	hd_subtick_alpha = 0.0f;
 }
 
+void flip_at(unsigned int t)
+{
+	double rem = (double)((int)(t - GetTickCount()));
+	flip_at_ms(hi_res_ms() + (rem > 0.0 ? rem : 0.0));
+}
+
 unsigned int nextframe;
 
 int main_loop(void)
 {
         MSG msg;
         int tmp,timediff,flag,ltick=0;
-        unsigned int utmp;
+        double nextframe_ms, now_ms;
 	extern int q_size;
 
+        nextframe_ms=hi_res_ms()+(double)MPT;
         nextframe=GetTickCount()+MPT;
 
         while (!quit) {
@@ -4280,7 +4327,7 @@ int main_loop(void)
 			}			
                 }
 
-                if (sockstate==4) timediff=nextframe-GetTickCount(); else timediff=1;
+                if (sockstate==4) timediff=(int)(nextframe_ms-hi_res_ms()); else timediff=1;
 
                 if (dd_islost()) {
                         while (42) {
@@ -4289,9 +4336,9 @@ int main_loop(void)
                                         DispatchMessage(&msg);
                                 }
 
-                                utmp=GetTickCount();
-                                if (nextframe<=utmp) break;     // while (nextframe>GetTickCount());
-                                Sleep(min(50,nextframe-utmp));
+                                now_ms=hi_res_ms();
+                                if (nextframe_ms<=now_ms) break;
+                                Sleep((DWORD)min(50.0,nextframe_ms-now_ms));
 
                         }
 
@@ -4304,12 +4351,12 @@ int main_loop(void)
 				
                                 display();				
 
-                                timediff=nextframe-GetTickCount();
+                                timediff=(int)(nextframe_ms-hi_res_ms());
                                 if (timediff>0) idle+=timediff; else skip-=timediff;
 
 				frames++;
 
-                                flip_at(nextframe);				
+                                flip_at_ms(nextframe_ms);				
                         }
                         else {
                                 skip-=timediff;
@@ -4328,6 +4375,7 @@ int main_loop(void)
 
                 //note("tmp=%d, size=%d",tmp,lasttick+q_size);
 		
+                nextframe_ms+=(double)tmp;
                 nextframe+=tmp;
                 tota+=tmp;
                 if (tick%24==0) { tota/=2; skip/=2; idle/=2; frames/=2; }//{ tota=2; skip=idle=1; }		
