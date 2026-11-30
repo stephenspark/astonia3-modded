@@ -2421,7 +2421,6 @@ int get_player_sprite(int nr, int zdir, int action, int step, int duration)
 	return base;
 }
 
-#pragma argsused
 void trans_csprite(int mn, struct map *cmap, int attick)
 {
 	int dirxadd[8]={+1, 0,-1,-2,-1, 0,+1,+2 };

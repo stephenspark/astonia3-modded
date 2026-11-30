@@ -44,6 +44,10 @@ int dd_reset_cache(int reset_image, int reset_system, int reset_video);
 int pre_do(int curtick);
 
 void dd_flip(void);
+void dd_on_resize(int w, int h);
+void dd_window_to_logical(int wx, int wy, int *lx, int *ly);
+void dd_logical_to_window(int lx, int ly, int *wx, int *wy);
+void dd_toggle_fullscreen(void);
 
 void *dd_lock_ptr(void);                // gives access to the back surface
 int dd_unlock_ptr(void);

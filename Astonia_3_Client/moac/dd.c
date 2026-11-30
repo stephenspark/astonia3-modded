@@ -1,10 +1,9 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <stdarg.h>
-#include <ddraw.h>
 #include <math.h>
+#include <SDL.h>
 #include <stdio.h>
-#pragma hdrstop
 #include "main.h"
 #include "dd.h"
 #include "client.h"
@@ -85,12 +84,27 @@ int yres;
 
 int dd_tick=0;
 
-LPDIRECTDRAW dd=NULL;
-LPDIRECTDRAWCLIPPER ddcl=NULL;
-LPDIRECTDRAWSURFACE ddps=NULL,ddbs=NULL;
+typedef struct dd_surface_s
+{
+        int w;
+        int h;
+        unsigned short *pixels;
+} DD_SURFACE;
+
+static DD_SURFACE *ddbs=NULL;
+static SDL_Window *sdl_win=NULL;
+static SDL_Renderer *sdl_renderer=NULL;
+static SDL_Texture *sdl_tex=NULL;
+static int sdl_win_w=0, sdl_win_h=0;
+static int sdl_tex_linear=-1;
+static SDL_Rect sdl_dst_rect={0,0,800,600};
+static int sdl_fullscreen=0;
+static WINDOWPLACEMENT sdl_saved_wp={sizeof(WINDOWPLACEMENT)};
+static LONG sdl_saved_style=0;
+static LONG sdl_saved_exstyle=0;
 
 #define DDCS_MAX        32
-LPDIRECTDRAWSURFACE ddcs[DDCS_MAX];
+static DD_SURFACE *ddcs[DDCS_MAX];
 int ddcs_usemem[DDCS_MAX];
 int ddcs_used=0;
 int ddcs_xres[DDCS_MAX];        // cache resolution in pixels
@@ -150,559 +164,282 @@ extern int gfx_load_image(IMAGE *image, int sprite);
 extern int gfx_init(void);
 extern int gfx_exit(void);
 
-static const char *dd_errstr(int err)
-{
-        static char buf[256];
-
-	switch (err) {
-                case -1:                                        return "DDERR INTERNAL";
-		case DDERR_INVALIDOBJECT:                       return "DDERR_INVALIDOBJECT";
-		case DDERR_INVALIDPARAMS:                       return "DDERR_INVALIDPARAMS";
-		case DDERR_OUTOFMEMORY:                         return "DDERR_OUTOFMEMORY";
-		case DDERR_SURFACEBUSY:                         return "DDERR_SURFACEBUSY";
-		case DDERR_SURFACELOST:                         return "DDERR_SURFACELOST";
-		case DDERR_WASSTILLDRAWING:                 	return "DDERR_WASSTILLDRAWING";
-		case DDERR_INCOMPATIBLEPRIMARY:             	return "DDERR_INCOMPATIBLEPRIMARY";
-		case DDERR_INVALIDCAPS:                   	return "DDERR_INVALIDCAPS";
-		case DDERR_INVALIDPIXELFORMAT:            	return "DDERR_INVALIDPIXELFORMAT";
-		case DDERR_NOALPHAHW:                     	return "DDERR_NOALPHAHW";
-		case DDERR_NOCOOPERATIVELEVELSET:         	return "DDERR_NOCOOPERATIVELEVELSET";
-		case DDERR_NODIRECTDRAWHW:                	return "DDERR_NODIRECTDRAWHW";
-		case DDERR_NOEMULATION:                   	return "DDERR_NOEMULATION";
-		case DDERR_NOEXCLUSIVEMODE:               	return "DDERR_NOEXCLUSIVEMODE";
-		case DDERR_NOFLIPHW:                      	return "DDERR_NOFLIPHW";
-		case DDERR_NOMIPMAPHW:                    	return "DDERR_NOMIPMAPHW";
-		case DDERR_NOOVERLAYHW:                   	return "DDERR_NOOVERLAYHW";
-		case DDERR_NOZBUFFERHW:                   	return "DDERR_NOZBUFFERHW";
-		case DDERR_OUTOFVIDEOMEMORY:              	return "DDERR_OUTOFVIDEOMEMORY";
-		case DDERR_PRIMARYSURFACEALREADYEXISTS:   	return "DDERR_PRIMARYSURFACEALREADYEXISTS";
-		case DDERR_UNSUPPORTEDMODE:               	return "DDERR_UNSUPPORTEDMODE";
-		case DDERR_EXCEPTION:                           return "DDERR_EXCEPTION";
-		case DDERR_GENERIC:                             return "DDERR_GENERIC";
-		case DDERR_INVALIDRECT:                         return "DDERR_INVALIDRECT";
-		case DDERR_NOTFLIPPABLE:                        return "DDERR_NOTFLIPPABLE";
-                case DDERR_UNSUPPORTED:                         return "DDERR_UNSUPPORTED";
-        }
-
-        sprintf(buf,"DDERR_UNKNOWN(%d,%X,%X)",err,err,DDERR_EXCEPTION);
-        return buf;
-}
-
 static int dd_error(const char *txt, int err)
 {
-        sprintf(dderr,"%s : %s",txt,dd_errstr(err));
-        if (err==DDERR_SURFACELOST) note("%s",dderr); else fail("%s",dderr);
+        sprintf(dderr,"%s : %s (%d)",txt,SDL_GetError(),err);
+        fail("%s",dderr);
         return -1;
 }
 
-static int restab[][2]= {
-	{  1920,   1920},	// optimal size
-	{  1920,   1440},	// good sizes...
-	{  1920,    960},	// ...
-        {  1920,    480},	// ...
-	{  1920,    240},	// ...
-        {  1440,   1440},	// good sizes...
-	{  1440,    960},	// ...
-        {  1440,    480},	// ...
-	{  1440,    240},	// ...
-        {   960,    960},	// ...
-        {   960,    480},	// ...
-	{   960,    240},	// ...
-	{   800,    960},	// ...
-        {   800,    480},	// ...
-	{   800,    240},	// ...
-	{   480,    480},	// ...
-	{   480,    240},	// ...
-        {   240,    240},	// ...
-	{   144,    144},	// ...
-	{   800,    144},	// ...
-	{   800,     96},	// ...
-	{   800,     48},	// ...	
-	{    96,     96}	// ... must not contain any surface which will yield less than 3 tiles!
-	
-
-        /*{  1600,   1200},	// try big standard sizes... - faulty?
-        {  1280,   1200},
-	{   800,    600},
-	{   640,    480},
-	{   320,    200},
-	{   160,    160}*/
-};
-
-static int max_restab=sizeof(restab)/(2*sizeof(int));
-
-static char *binstr(char *buf, unsigned int val, int num)
+static void dd_update_dst_rect(int cw, int ch)
 {
-        int i;
-        char *run=buf;
+        if (cw<=0 || ch<=0 || XRES<=0 || YRES<=0) return;
 
-        for (i=num-1; i>=0; i--) if ((1<<i)&val) *run++='1'; else *run++='0';
-        *run=0;
+        /* Aspect-preserving centered viewport inside the window */
+        double sx=(double)cw/(double)XRES;
+        double sy=(double)ch/(double)YRES;
+        double s=(sx<sy) ? sx : sy;
+        int dw=(int)(XRES*s+0.5);
+        int dh=(int)(YRES*s+0.5);
+        if (dw<1) dw=1;
+        if (dh<1) dh=1;
+        if (dw>cw) dw=cw;
+        if (dh>ch) dh=ch;
 
-        return buf;
+        sdl_dst_rect.w=dw;
+        sdl_dst_rect.h=dh;
+        sdl_dst_rect.x=(cw-dw)/2;
+        sdl_dst_rect.y=(ch-dh)/2;
 }
 
-static char *ddsdstr(char *buf, DDSURFACEDESC *ddsd)
+static int dd_recreate_sdl_renderer(int cw, int ch)
 {
-        // char rbuf[64];
-        // char gbuf[64];
-        // char bbuf[64];
-        int bpp,pitch;
-        char *memstr;
+        int want_linear;
 
-        if (ddsd->ddsCaps.dwCaps&DDSCAPS_LOCALVIDMEM) memstr="localvidmem";
-        else if (ddsd->ddsCaps.dwCaps&DDSCAPS_VIDEOMEMORY) memstr="videomemory";
-        else if (ddsd->ddsCaps.dwCaps&DDSCAPS_SYSTEMMEMORY) memstr="systemmemory";
-        else memstr="funnymemory";
+        if (!mainwnd || XRES<=0 || YRES<=0) return -1;
+        if (cw<=0 || ch<=0) return 0;
 
-        bpp=ddsd->ddpfPixelFormat.u1.dwRGBBitCount;
-        if (bpp) pitch=ddsd->u1.lPitch/(bpp/8); else pitch=-1;
+        if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
+        if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
+        if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
 
-        sprintf(buf,"%dx%dx%d %s (pitch=%d) (%08X,%08X,%08X)",
-                ddsd->dwWidth,ddsd->dwHeight,bpp,
-                memstr,
-                pitch,
-                ddsd->ddpfPixelFormat.u2.dwRBitMask, // binstr(rbuf,ddsd->ddpfPixelFormat.u2.dwRBitMask,bpp),
-                ddsd->ddpfPixelFormat.u3.dwGBitMask, // binstr(gbuf,ddsd->ddpfPixelFormat.u3.dwGBitMask,bpp),
-                ddsd->ddpfPixelFormat.u4.dwBBitMask  // binstr(bbuf,ddsd->ddpfPixelFormat.u4.dwBBitMask,bpp)
-        );
+        sdl_win=SDL_CreateWindowFrom((const void *)mainwnd);
+        if (!sdl_win) return dd_error("SDL_CreateWindowFrom()",-1);
 
-        return buf;
-}
+        sdl_renderer=SDL_CreateRenderer(sdl_win,-1,SDL_RENDERER_ACCELERATED);
+        if (!sdl_renderer) {
+                sdl_renderer=SDL_CreateRenderer(sdl_win,-1,SDL_RENDERER_SOFTWARE);
+        }
+        if (!sdl_renderer) return dd_error("SDL_CreateRenderer()",-1);
 
-static int dd_vidmembytes(LPDIRECTDRAWSURFACE sur)
-{
-        DDSURFACEDESC ddsd;
-        int err;
+        dd_update_dst_rect(cw,ch);
 
-        bzero(&ddsd,sizeof(ddsd));
-	ddsd.dwSize=sizeof(ddsd);
-	ddsd.dwFlags=DDSD_ALL;
-	if ((err=sur->lpVtbl->GetSurfaceDesc(sur,&ddsd))!=DD_OK) return dd_error("GetSurfaceDesc(ddcs[s])",err);
+        /* Pixel-sharp nearest-neighbor at exact integer scales, smooth linear at arbitrary sizes */
+        want_linear=((sdl_dst_rect.w % XRES)!=0 || (sdl_dst_rect.h % YRES)!=0) ? 1 : 0;
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, want_linear ? "1" : "0");
+        sdl_tex_linear=want_linear;
 
-        if (ddsd.ddsCaps.dwCaps&DDSCAPS_SYSTEMMEMORY) return 0; // if it's not there, it has to be in video memory - works for funnymemory as well
+        sdl_tex=SDL_CreateTexture(sdl_renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,XRES,YRES);
+        if (!sdl_tex) return dd_error("SDL_CreateTexture()",-1);
 
-        // note("%dx%d,%d,%d",ddsd.dwHeight,ddsd.dwWidth,ddsd.u1.lPitch/2,ddsd.u1.lPitch);
-
-        return ddsd.dwHeight*ddsd.u1.lPitch;
-}
-
-static int ddcs_set_info(int s, int usemem,int xmax,int ymax)
-{
-        DDSURFACEDESC ddsd;
-        char buf[1024];
-        int err;
-
-        bzero(&ddsd,sizeof(ddsd));
-	ddsd.dwSize=sizeof(ddsd);
-	ddsd.dwFlags=DDSD_ALL;
-	if ((err=ddcs[s]->lpVtbl->GetSurfaceDesc(ddcs[s],&ddsd))!=DD_OK) return dd_error("GetSurfaceDesc(ddcs[s])",err);
-        note("ddcs[%d] is %s",s,ddsdstr(buf,&ddsd));
-	
-        ddcs_usemem[s]=usemem;
-        ddcs_xres[s]=ddsd.u1.lPitch/2;
-        ddcs_yres[s]=ddsd.dwHeight;
-	ddcs_xmax[s]=xmax;
-        ddcs_ymax[s]=ymax;
-        ddcs_tdx[s]=ddcs_xres[s]/TILESIZEDX;
-        ddcs_tdy[s]=ddcs_yres[s]/TILESIZEDY;
-        ddcs_tiles[s]=ddcs_tdx[s]*ddcs_tdy[s];
-        ddcs_total+=ddcs_tiles[s];
-
+        sdl_win_w=cw;
+        sdl_win_h=ch;
         return 0;
+}
+
+void dd_on_resize(int w, int h)
+{
+        if (w<=0 || h<=0 || !ddbs) return;
+        if (w==sdl_win_w && h==sdl_win_h) return;
+        dd_recreate_sdl_renderer(w,h);
+}
+
+void dd_window_to_logical(int wx, int wy, int *lx, int *ly)
+{
+        int x,y;
+
+        if (sdl_dst_rect.w<=0 || sdl_dst_rect.h<=0 || XRES<=0 || YRES<=0) {
+                if (lx) *lx=wx;
+                if (ly) *ly=wy;
+                return;
+        }
+        x=((wx-sdl_dst_rect.x)*XRES)/sdl_dst_rect.w;
+        y=((wy-sdl_dst_rect.y)*YRES)/sdl_dst_rect.h;
+        if (x<0) x=0;
+        if (y<0) y=0;
+        if (x>=XRES) x=XRES-1;
+        if (y>=YRES) y=YRES-1;
+        if (lx) *lx=x;
+        if (ly) *ly=y;
+}
+
+void dd_logical_to_window(int lx, int ly, int *wx, int *wy)
+{
+        if (sdl_dst_rect.w<=0 || sdl_dst_rect.h<=0 || XRES<=0 || YRES<=0) {
+                if (wx) *wx=lx;
+                if (wy) *wy=ly;
+                return;
+        }
+        if (wx) *wx=sdl_dst_rect.x+(lx*sdl_dst_rect.w)/XRES;
+        if (wy) *wy=sdl_dst_rect.y+(ly*sdl_dst_rect.h)/YRES;
+}
+
+void dd_toggle_fullscreen(void)
+{
+        if (!mainwnd) return;
+
+        if (!sdl_fullscreen) {
+                MONITORINFO mi;
+                HMONITOR mon;
+
+                sdl_saved_style=GetWindowLong(mainwnd,GWL_STYLE);
+                sdl_saved_exstyle=GetWindowLong(mainwnd,GWL_EXSTYLE);
+                sdl_saved_wp.length=sizeof(WINDOWPLACEMENT);
+                GetWindowPlacement(mainwnd,&sdl_saved_wp);
+
+                mon=MonitorFromWindow(mainwnd,MONITOR_DEFAULTTONEAREST);
+                mi.cbSize=sizeof(MONITORINFO);
+                if (GetMonitorInfo(mon,&mi)) {
+                        SetWindowLong(mainwnd,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                        SetWindowLong(mainwnd,GWL_EXSTYLE,0);
+                        SetWindowPos(mainwnd,HWND_TOP,
+                                mi.rcMonitor.left,mi.rcMonitor.top,
+                                mi.rcMonitor.right-mi.rcMonitor.left,
+                                mi.rcMonitor.bottom-mi.rcMonitor.top,
+                                SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
+                        sdl_fullscreen=1;
+                }
+        } else {
+                SetWindowLong(mainwnd,GWL_STYLE,sdl_saved_style ? sdl_saved_style : (WS_OVERLAPPEDWINDOW|WS_VISIBLE));
+                SetWindowLong(mainwnd,GWL_EXSTYLE,sdl_saved_exstyle);
+                if (sdl_saved_style) {
+                        SetWindowPlacement(mainwnd,&sdl_saved_wp);
+                        SetWindowPos(mainwnd,NULL,0,0,0,0,
+                                SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
+                } else {
+                        RECT rc={0,0,XRES*dd_scale,YRES*dd_scale};
+                        AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,FALSE);
+                        SetWindowPos(mainwnd,HWND_TOP,
+                                (GetSystemMetrics(SM_CXSCREEN)-(rc.right-rc.left))/2,
+                                (GetSystemMetrics(SM_CYSCREEN)-(rc.bottom-rc.top))/2,
+                                rc.right-rc.left,rc.bottom-rc.top,
+                                SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
+                }
+                sdl_fullscreen=0;
+        }
 }
 
 void dd_get_client_info(struct client_info *ci)
 {
-	int n;
-	DDCAPS caps;
-	static MEMORYSTATUS memstat;
+        int n;
+        MEMORYSTATUSEX memstat;
 
-	bzero(&caps,sizeof(caps));
-	caps.dwSize=sizeof(caps);	
-	dd->lpVtbl->GetCaps(dd,&caps,NULL);
+        bzero(&memstat,sizeof(memstat));
+        memstat.dwLength=sizeof(memstat);
+        GlobalMemoryStatusEx(&memstat);
 
-	bzero(&memstat,sizeof(memstat));
-	memstat.dwLength=sizeof(memstat);
-	GlobalMemoryStatus(&memstat);
-	
-	ci->vidmemtotal=caps.dwVidMemTotal;
-	ci->vidmemfree=caps.dwVidMemFree;
-	
-	ci->systemtotal=memstat.dwTotalPhys;
-	ci->systemfree=memstat.dwAvailPhys;
+        ci->vidmemtotal=0;
+        ci->vidmemfree=0;
 
-	bzero(ci->surface,sizeof(ci->surface));
-	for (n=0; n<min(ddcs_used,CL_MAX_SURFACE); n++) {
-		ci->surface[n].xres=ddcs_xres[n];
-		ci->surface[n].yres=ddcs_yres[n];
-		ci->surface[n].type=ddcs_usemem[n];
-	}
-}
+        ci->systemtotal=(unsigned int)(memstat.ullTotalPhys > 0xFFFFFFFFull ? 0xFFFFFFFFu : memstat.ullTotalPhys);
+        ci->systemfree=(unsigned int)(memstat.ullAvailPhys > 0xFFFFFFFFull ? 0xFFFFFFFFu : memstat.ullAvailPhys);
 
-int dd_set_color_key(void)
-{
-	DDCOLORKEY key;
-	int err;
-	int s;
-
-        note("colorkey=0x%X/0x%X - 0x%X - 0x%X",rgbcolorkey,scrcolorkey,scr2rgb[scrcolorkey],R_MASK|B_MASK);
-
-	key.dwColorSpaceLowValue=scrcolorkey;
-	key.dwColorSpaceHighValue=scrcolorkey;
-
-        for (s=0; s<ddcs_used; s++) {
-                if ((err=ddcs[s]->lpVtbl->SetColorKey(ddcs[s],DDCKEY_SRCBLT,&key))!=DD_OK) return dd_error("SetColorKey()",err);
+        bzero(ci->surface,sizeof(ci->surface));
+        for (n=0; n<min(ddcs_used,CL_MAX_SURFACE); n++) {
+                ci->surface[n].xres=ddcs_xres[n];
+                ci->surface[n].yres=ddcs_yres[n];
+                ci->surface[n].type=ddcs_usemem[n];
         }
-	
-        return 0;
-}
-
-int get_free_vidmem(int *free)
-{
-        int err;
-        DDCAPS ddcaps;
-
-        *free=0;
-
-        // determin free video memory
-        bzero(&ddcaps,sizeof(ddcaps));
-        ddcaps.dwSize=sizeof(ddcaps);
-        if ((err=dd->lpVtbl->GetCaps(dd,&ddcaps,NULL))!=DD_OK) return err;
-        // note("videomemory total=%.1fM free=%.1fM used=%.1fM",ddcaps.dwVidMemTotal/(1024*1024.0),ddcaps.dwVidMemFree/(1024*1024.0),dd_vidmeminuse/(1024*1024.0));
-        note("videomemory total=%db free=%db used=%db",ddcaps.dwVidMemTotal,ddcaps.dwVidMemFree,dd_vidmeminuse);
-
-        *free=ddcaps.dwVidMemFree;
-
-        return DD_OK;
 }
 
 int dd_init(int width, int height)
 {
-	DDSURFACEDESC ddsd;
-        int err,s,r,flags,freevidmem;
-        char buf[1024];
+        RECT cr;
+        int cw,ch;
 
-        // return dd_init_old(width,height);
+        XRES=width ? width : 800;
+        YRES=height ? height : 600;
+        xres=XRES;
+        yres=YRES;
+        BPP=16;
+        R_MASK=0xF800;
+        G_MASK=0x07E0;
+        B_MASK=0x001F;
+        D_MASK=0xE79C;
+        rgbm=RGBM_R5G6B5;
+        dd_usevidmem=0;
+        dd_usesysmem=1;
+        ddcs_used=0;
+        ddcs_total=0;
+        dd_vidmeminuse=0;
+        sdl_fullscreen=(!dd_windowed) ? 1 : 0;
 
-        note("NEW starting %s using %s (%dx%d)",dd_windowed?"WINDOWED":"FULLSCREEN",dd_usesysmem?"system memory":"video memory",width,height);
+        note("SDL2 renderer starting %s (%dx%d logical, RGB565)",dd_windowed?"WINDOWED":"BORDERLESS FULLSCREEN",XRES,YRES);
 
-        // create dd
-        if ((err=DirectDrawCreate(NULL,&dd,NULL))!=DD_OK) return dd_error("DirectDrawCreate()",err);
-
-        // determin current display mode (needed for windowed mode, or if we should auto-detect the offscreen size)
-        if (!width || dd_windowed) {
-                bzero(&ddsd,sizeof(ddsd));
-                ddsd.dwSize=sizeof(ddsd);
-                ddsd.dwFlags=DDSD_ALL;
-                if ((err=dd->lpVtbl->GetDisplayMode(dd,&ddsd))!=DD_OK) return dd_error("GetDisplayMode()",err);
-                note("mode %s",ddsdstr(buf,&ddsd));
-                R_MASK=ddsd.ddpfPixelFormat.u2.dwRBitMask;
-                G_MASK=ddsd.ddpfPixelFormat.u3.dwGBitMask;
-                B_MASK=ddsd.ddpfPixelFormat.u4.dwBBitMask;
-                XRES=ddsd.dwWidth;
-                YRES=ddsd.dwHeight;
-                BPP=ddsd.ddpfPixelFormat.u1.dwRGBBitCount;
+        if ((SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO)==0) {
+                if (SDL_InitSubSystem(SDL_INIT_VIDEO)<0) return dd_error("SDL_InitSubSystem(VIDEO)",-1);
         }
 
-        // you can force any screen (and offscreen) size
-        if (width) {
-                XRES=width;
-                YRES=height;
-        }
+        ddbs=(DD_SURFACE *)xcalloc(sizeof(DD_SURFACE),MEM_GLOB);
+        if (!ddbs) return dd_error("alloc ddbs",-1);
+        ddbs->w=XRES;
+        ddbs->h=YRES;
+        ddbs->pixels=(unsigned short *)xcalloc(XRES*YRES*(int)sizeof(unsigned short),MEM_GLOB);
+        if (!ddbs->pixels) return dd_error("alloc ddbs pixels",-1);
 
-        if (dd_windowed) {
+        GetClientRect(mainwnd,&cr);
+        cw=cr.right-cr.left;
+        ch=cr.bottom-cr.top;
+        if (cw<=0) cw=XRES*dd_scale;
+        if (ch<=0) ch=YRES*dd_scale;
 
-                // quick 32bit hack
-                if (BPP!=16 && !dd_usesysmem) {
-                        note("forceing back surface into systemmemory! switch to a 16bit display mode to avoid this.");
-                        dd_usesysmem=1;
+        if (dd_recreate_sdl_renderer(cw,ch)==-1) return -1;
+
+        {
+                SDL_RendererInfo rinfo;
+                if (SDL_GetRendererInfo(sdl_renderer,&rinfo)==0) {
+                        note("SDL2 renderer backend: %s (%dx%d -> %dx%d @ %d,%d)",
+                             rinfo.name,XRES,YRES,sdl_dst_rect.w,sdl_dst_rect.h,sdl_dst_rect.x,sdl_dst_rect.y);
                 }
-
-                // set cooperative level
-                if ((err=dd->lpVtbl->SetCooperativeLevel(dd,mainwnd,DDSCL_NORMAL))!=DD_OK) return dd_error("SetCooperativeLevel()",err);
-
-                // get the primary surface
-                bzero(&ddsd,sizeof(ddsd));
-                ddsd.dwSize=sizeof(ddsd);
-                ddsd.dwFlags=DDSD_CAPS;
-                ddsd.ddsCaps.dwCaps=DDSCAPS_PRIMARYSURFACE;
-                if ((err=dd->lpVtbl->CreateSurface(dd,&ddsd,&ddps,NULL))!=DD_OK) return dd_error("CreateSurface(ddps)",err);
-
-                // create a back surface (offscreen, always using a 16 bit mode, prefering the one of the current screen mode if this is also 16 bit)
-                bzero(&ddsd,sizeof(ddsd));
-                ddsd.dwSize=sizeof(ddsd);
-                ddsd.dwFlags=DDSD_CAPS|DDSD_WIDTH|DDSD_HEIGHT|DDSD_PIXELFORMAT;
-                if (dd_usesysmem) ddsd.ddsCaps.dwCaps=DDSCAPS_OFFSCREENPLAIN|DDSCAPS_SYSTEMMEMORY;
-                else ddsd.ddsCaps.dwCaps=DDSCAPS_OFFSCREENPLAIN|DDSCAPS_VIDEOMEMORY;
-                ddsd.dwWidth=XRES;
-                ddsd.dwHeight=YRES;
-                ddsd.ddpfPixelFormat.dwSize=sizeof(ddsd.ddpfPixelFormat);
-                ddsd.ddpfPixelFormat.dwFlags=DDPF_RGB;
-                ddsd.ddpfPixelFormat.u1.dwRGBBitCount=16;
-                if (BPP==16) {
-                        // current
-                        ddsd.ddpfPixelFormat.u2.dwRBitMask=R_MASK;
-                        ddsd.ddpfPixelFormat.u3.dwGBitMask=G_MASK;
-                        ddsd.ddpfPixelFormat.u4.dwBBitMask=B_MASK;
-                        ddsd.ddpfPixelFormat.u5.dwRGBAlphaBitMask=0;
-                }
-                else {
-                        // RGBM_R5G6B5
-                        ddsd.ddpfPixelFormat.u2.dwRBitMask=0xF800;
-                        ddsd.ddpfPixelFormat.u3.dwGBitMask=0x07E0;
-                        ddsd.ddpfPixelFormat.u4.dwBBitMask=0x001F;
-                        ddsd.ddpfPixelFormat.u5.dwRGBAlphaBitMask=0;
-                }
-                if ((err=dd->lpVtbl->CreateSurface(dd,&ddsd,&ddbs,NULL))!=DD_OK) return dd_error("CreateSurface(ddbs)",err);    // create Backsurface
-
-                // do some neccassary clipper stuff
-                if ((err=dd->lpVtbl->CreateClipper(dd,0,&ddcl,NULL))!=DD_OK) return dd_error("CreateClipper(ddbs)",err);        // CreateClipper
-                if ((err=ddcl->lpVtbl->SetHWnd(ddcl,0,mainwnd))!=DD_OK) return dd_error("SetHWnd(ddcl)",err);                   // Attach Clipper to Window
-                if ((err=ddps->lpVtbl->SetClipper(ddps,ddcl))!=DD_OK) return dd_error("SetClipper(ddps)",err);                  // Attach Clipper to ddps
-        }
-        else {
-                // set cooperative level
-	        if ((err=dd->lpVtbl->SetCooperativeLevel(dd,mainwnd,DDSCL_EXCLUSIVE|DDSCL_FULLSCREEN))!=DD_OK) return dd_error("SetCooperativeLevel()",err);
-
-                // set the display mode (16bit)
-                if ((err=dd->lpVtbl->SetDisplayMode(dd,XRES,YRES,16))!=DD_OK) return dd_error("SetDisplayMode()",err);
-
-                // create the primary surface with one back surface
-        	bzero(&ddsd,sizeof(ddsd));
-        	ddsd.dwSize=sizeof(ddsd);
-        	ddsd.dwFlags=DDSD_CAPS|DDSD_BACKBUFFERCOUNT;
-                if (dd_usesysmem) ddsd.ddsCaps.dwCaps=DDSCAPS_PRIMARYSURFACE|DDSCAPS_FLIP|DDSCAPS_COMPLEX|DDSCAPS_SYSTEMMEMORY;
-        	else ddsd.ddsCaps.dwCaps=DDSCAPS_PRIMARYSURFACE|DDSCAPS_FLIP|DDSCAPS_COMPLEX;
-                ddsd.dwBackBufferCount=1;
-        	if ((err=dd->lpVtbl->CreateSurface(dd,&ddsd,&ddps,NULL))!=DD_OK) return dd_error("CreateSurface(ddps)",err);
-
-                // get the back surface
-                bzero(&ddsd,sizeof(ddsd));
-        	ddsd.dwSize=sizeof(ddsd);
-        	ddsd.dwFlags=DDSD_CAPS;
-        	ddsd.ddsCaps.dwCaps=DDSCAPS_BACKBUFFER;
-                if ((err=ddps->lpVtbl->GetAttachedSurface(ddps,&ddsd.ddsCaps,&ddbs))!=DD_OK) return dd_error("GetAttachedSurface(ddbs)",err);
         }
 
-        // now check the display mode
-        bzero(&ddsd,sizeof(ddsd));
-        ddsd.dwSize=sizeof(ddsd);
-        ddsd.dwFlags=DDSD_ALL;
-        if ((err=dd->lpVtbl->GetDisplayMode(dd,&ddsd))!=DD_OK) return dd_error("GetDisplayMode()",err);
-        if (ddsd.ddpfPixelFormat.u1.dwRGBBitCount!=16) note("16 bit display modes might be faster"); // return dd_error("need a 16bit screen mode",-1);
-        note("ddps %s",ddsdstr(buf,&ddsd));
-
-        // get informations about the back surface
-        bzero(&ddsd,sizeof(ddsd));
-	ddsd.dwSize=sizeof(ddsd);
-	ddsd.dwFlags=DDSD_ALL;
-	if ((err=ddbs->lpVtbl->GetSurfaceDesc(ddbs,&ddsd))!=DD_OK) return dd_error("GetSurfaceDesc(ddbs)",err);
-	note("ddbs is %s",ddsdstr(buf,&ddsd));
-        dd_usevidmem=ddsd.ddsCaps.dwCaps&DDSCAPS_VIDEOMEMORY;
-	xres=ddsd.u1.lPitch/2;
-	yres=ddsd.dwHeight;
-        BPP=ddsd.ddpfPixelFormat.u1.dwRGBBitCount;
-
-        if (!(ddsd.ddpfPixelFormat.dwFlags&DDPF_RGB)) return dd_error("CANNOT HANDLE PIXEL FORMAT",-1);
-        R_MASK=ddsd.ddpfPixelFormat.u2.dwRBitMask;
-        G_MASK=ddsd.ddpfPixelFormat.u3.dwGBitMask;
-        B_MASK=ddsd.ddpfPixelFormat.u4.dwBBitMask;
-
-        if (R_MASK==0xF800 && G_MASK==0x07E0 && B_MASK==0x001F) { rgbm=RGBM_R5G6B5; D_MASK=0xE79C; }
-        else if (R_MASK==0x7C00 && G_MASK==0x03E0 && B_MASK==0x001F) { rgbm=RGBM_X1R5G5B5; D_MASK=0x739C; }
-        else if (R_MASK==0x001F && G_MASK==0x07E0 && B_MASK==0xF800) { rgbm=RGBM_B5G6R5; D_MASK=0xE79C; }
-        else return dd_error("CANNOT HANDLE RGB MASK",-1);
-
-        note("rgbm=%s BPP=%d %s",rgbmstr[rgbm],BPP,dd_usevidmem?"videomemory":"non-videomemory");
-
-        // determin how much videomemory is in use so far
-        dd_vidmeminuse+=dd_vidmembytes(ddps);
-        dd_vidmeminuse+=dd_vidmembytes(ddbs);
-
-        // create some local video memory cache surfaces (using the format of the back surface)
-        while (dd_usevidmem && ddcs_used<DDCS_MAX) {
-
-                // get_free_vidmem(&freevidmem);
-
-                for (r=0; r<max_restab; r++) {
-
-                        if (ddcs_total+(restab[r][0]/TILESIZEDX)*(restab[r][1]/TILESIZEDY)>dd_maxtile || ddcs_total>=dd_maxtile) continue;
-                        // if (restab[r][0]*restab[r][1]*2>freevidmem) { note("skip"); continue; }
-			
-			// dont allocate the real small surfaces if we a lot tiles already
-                        //if (ddcs_total/10>(restab[r][0]/TILESIZEDX)*(restab[r][1]/TILESIZEDY)) continue;
-			
-
-                        bzero(&ddsd,sizeof(ddsd));
-                        ddsd.dwSize=sizeof(ddsd);
-                        ddsd.dwFlags=DDSD_CAPS|DDSD_WIDTH|DDSD_HEIGHT|DDSD_PIXELFORMAT;
-                        ddsd.ddsCaps.dwCaps=DDSCAPS_OFFSCREENPLAIN|DDSCAPS_VIDEOMEMORY|DDSCAPS_LOCALVIDMEM;
-                        ddsd.dwWidth=restab[r][0];
-                        ddsd.dwHeight=restab[r][1];
-                        ddsd.ddpfPixelFormat.dwSize=sizeof(ddsd.ddpfPixelFormat);
-                        ddsd.ddpfPixelFormat.dwFlags=DDPF_RGB;
-                        ddsd.ddpfPixelFormat.u1.dwRGBBitCount=BPP;
-                        ddsd.ddpfPixelFormat.u2.dwRBitMask=R_MASK;
-                        ddsd.ddpfPixelFormat.u3.dwGBitMask=G_MASK;
-                        ddsd.ddpfPixelFormat.u4.dwBBitMask=B_MASK;
-                        ddsd.ddpfPixelFormat.u5.dwRGBAlphaBitMask=0;
-                        if ((err=dd->lpVtbl->CreateSurface(dd,&ddsd,&ddcs[ddcs_used],NULL))!=DD_OK) continue;
-                        if (ddcs_set_info(ddcs_used,DD_LOCMEM,restab[r][0],restab[r][1])==-1) return -1;
-                        dd_vidmeminuse+=dd_vidmembytes(ddcs[ddcs_used]);
-                        ddcs_used++;
-
-                        break;
-                }
-                if (r==max_restab) break;
-        }
-
-        // create some video memory cache surfaces (using the format of the back surface)
-        if (ddcs_total<150) while (dd_usevidmem && ddcs_used<DDCS_MAX) {
-
-                // get_free_vidmem(&freevidmem);
-
-                for (r=0; r<max_restab; r++) {
-
-                        if (ddcs_total+(restab[r][0]/TILESIZEDX)*(restab[r][1]/TILESIZEDY)>dd_maxtile || ddcs_total>=dd_maxtile) continue;
-                        // if (restab[r][0]*restab[r][1]*2>freevidmem) { note("skip"); continue; }
-
-                        bzero(&ddsd,sizeof(ddsd));
-                        ddsd.dwSize=sizeof(ddsd);
-                        ddsd.dwFlags=DDSD_CAPS|DDSD_WIDTH|DDSD_HEIGHT|DDSD_PIXELFORMAT;
-                        ddsd.ddsCaps.dwCaps=DDSCAPS_OFFSCREENPLAIN|DDSCAPS_VIDEOMEMORY;
-                        ddsd.dwWidth=restab[r][0];
-                        ddsd.dwHeight=restab[r][1];
-                        ddsd.ddpfPixelFormat.dwSize=sizeof(ddsd.ddpfPixelFormat);
-                        ddsd.ddpfPixelFormat.dwFlags=DDPF_RGB;
-                        ddsd.ddpfPixelFormat.u1.dwRGBBitCount=BPP;
-                        ddsd.ddpfPixelFormat.u2.dwRBitMask=R_MASK;
-                        ddsd.ddpfPixelFormat.u3.dwGBitMask=G_MASK;
-                        ddsd.ddpfPixelFormat.u4.dwBBitMask=B_MASK;
-                        ddsd.ddpfPixelFormat.u5.dwRGBAlphaBitMask=0;
-                        if ((err=dd->lpVtbl->CreateSurface(dd,&ddsd,&ddcs[ddcs_used],NULL))!=DD_OK) continue;
-                        if (ddcs_set_info(ddcs_used,DD_VIDMEM,restab[r][0],restab[r][1])==-1) return -1;
-                        dd_vidmeminuse+=dd_vidmembytes(ddcs[ddcs_used]);
-                        ddcs_used++;
-                        break;
-                }
-                if (r==max_restab) break;
-        }
-
-        note("----");
-        get_free_vidmem(&freevidmem);
-
-        // display information about the cache surfaces
-        for (s=0; s<ddcs_used; s++) {
-                note("ddcs[%d] memtype=%d %d*%d=%d tiles",s,ddcs_usemem[s],ddcs_xres[s]/TILESIZEDX,ddcs_yres[s]/TILESIZEDY,ddcs_tiles[s]);
-        }
-        note("total_tiles=%d (maxtiles=%d)",ddcs_total,dd_maxtile);
-
-        //if (ddcs_total<2) return dd_error("NOT ENOUGH TILES",-1);
-
-        // initialize cache (will initialize color tables, too)
         if (dd_init_cache()==-1) return -1;
 
-        // set the color key of all cache surfaces
-        dd_set_color_key();
-
-        // set the clipping to the maximum possible
         clippos=0;
         clipsx=0;
         clipsy=0;
         clipex=XRES;
         clipey=YRES;
 
-        // initialize the gfx loading stuff - TODO: call this in dd_init_cache();
         gfx_init();
+        dd_create_font();
+        dd_init_text();
+        dd_black();
 
-	dd_create_font();
-	dd_init_text();
-
-	dd_black();
-
-	return 0;
+        return 0;
 }
 
 int dd_exit(void)
 {
-        int s,left;
-
-	// removed - slow!
-        //gfx_exit();
-        //dd_exit_cache();
+        int s;
 
         for (s=0; s<ddcs_used; s++) {
-                left=ddcs[s]->lpVtbl->Release(ddcs[s]);
-                ddcs[s]=NULL;
-                // note("released ddcs[%d]. %d references left",s,left);
+                if (ddcs[s]) {
+                        if (ddcs[s]->pixels) xfree(ddcs[s]->pixels);
+                        xfree(ddcs[s]);
+                        ddcs[s]=NULL;
+                }
         }
         ddcs_used=0;
         ddcs_total=0;
-	
-        if (ddps) {
-                left=ddps->lpVtbl->Release(ddps);
-                ddps=NULL;
-                // note("released ddps. %d references left",left);
+
+        if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
+        if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
+        if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
+
+        if (ddbs) {
+                if (ddbs->pixels) xfree(ddbs->pixels);
+                xfree(ddbs);
+                ddbs=NULL;
         }
 
-        if (ddcl) {
-                left=ddcl->lpVtbl->Release(ddcl);
-                ddps=NULL;
-                // note("released ddcl. %d references left",left);
+        if (SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO) {
+                SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
-	
-        if (dd) {
-		dd->lpVtbl->RestoreDisplayMode(dd);
-		left=dd->lpVtbl->Release(dd);
-		dd=NULL;
-                // note("released dd. %d references left",left);
-	}
 
         dd_vidmeminuse=0;
-
-        if (left==12345678) return left; // grrr
-
         return 0;
 }
 
-void *dd_lock_surface(LPDIRECTDRAWSURFACE surface)
+void *dd_lock_surface(DD_SURFACE *surface)
 {
-	DDSURFACEDESC ddsd;
-	int err;
-
-        bzero(&ddsd,sizeof(ddsd));
-	ddsd.dwSize=sizeof(ddsd);					
-	if ((err=surface->lpVtbl->Lock(surface,NULL,&ddsd,DDLOCK_SURFACEMEMORYPTR|DDLOCK_WAIT,NULL))!=DD_OK) { dd_error("Lock()",err); return NULL; }
-	
-        return ddsd.lpSurface;
+        if (!surface) return NULL;
+        return surface->pixels;
 }
 
-int dd_unlock_surface(LPDIRECTDRAWSURFACE surface)
+int dd_unlock_surface(DD_SURFACE *surface)
 {
-	int err;
-
-	if ((err=surface->lpVtbl->Unlock(surface,NULL))!=DD_OK) return dd_error("Unlock()",err);
-
-        return 0;
-}
-
-HDC dd_get_dc(LPDIRECTDRAWSURFACE surface)
-{
-	int err;
-        HDC dc;
-
-	if ((err=surface->lpVtbl->GetDC(surface,&dc))!=DD_OK) { dd_error("dd_get_dc()",err); return NULL; }
-
-        return dc;
-}
-
-int dd_release_dc(LPDIRECTDRAWSURFACE surface, HDC dc)
-{
-	int err;
-
-        if ((err=surface->lpVtbl->ReleaseDC(surface,dc))!=DD_OK) return dd_error("dd_release_dc()",err);
-
+        (void)surface;
         return 0;
 }
 
@@ -718,84 +455,36 @@ int dd_unlock_ptr(void)
 
 void dd_flip(void)
 {
-	int err;
+        RECT cr;
+        int cw,ch;
 
+        if (!ddbs || !ddbs->pixels || !mainwnd) return;
 
-        if (dd_windowed) {
-                HDC srcdc;
-                HDC tgtdc;
+        GetClientRect(mainwnd,&cr);
+        cw=cr.right-cr.left;
+        ch=cr.bottom-cr.top;
+        if (cw<=0 || ch<=0) return;
 
-                srcdc=dd_get_dc(ddbs);
-                tgtdc=GetDC(mainwnd);
-
-		if (srcdc && tgtdc) {
-			if (dd_scale>1) {
-				SetStretchBltMode(tgtdc,COLORONCOLOR);
-				StretchBlt(tgtdc,0,0,XRES*dd_scale,YRES*dd_scale,srcdc,0,0,XRES,YRES,SRCCOPY);
-			} else BitBlt(tgtdc,0,0,XRES,YRES,srcdc,0,0,SRCCOPY);
-		}
-
-		dd_release_dc(ddbs,srcdc);
-		ReleaseDC(mainwnd,tgtdc);
+        if (!sdl_renderer || !sdl_tex || cw!=sdl_win_w || ch!=sdl_win_h) {
+                if (dd_recreate_sdl_renderer(cw,ch)!=0) return;
         }
-        else
-        /*if (dd_windowed) {
-                POINT p;
-                RECT wrc,brc;
 
-                p.x=0;
-                p.y=0;
-                ClientToScreen(mainwnd,&p);
-                wrc.left=p.x;
-                wrc.top=p.y;
-                wrc.right=wrc.left+XRES;
-                wrc.bottom=wrc.top+YRES;
-
-                brc.left=0;
-                brc.top=0;
-                brc.right=XRES;
-                brc.bottom=YRES;
-
-	        if ((err=ddps->lpVtbl->Blt(ddps,&wrc,ddbs,&brc,DDBLT_WAIT,NULL))!=DD_OK) dd_error("flipping Blt(ddps,ddbs)",err);
-        }
-        else */{
-                if ((err=ddps->lpVtbl->Flip(ddps,NULL,DDFLIP_WAIT))!=DD_OK) dd_error("Flip(ddps)",err);
-        }
+        SDL_UpdateTexture(sdl_tex,NULL,ddbs->pixels,XRES*(int)sizeof(unsigned short));
+        SDL_SetRenderDrawColor(sdl_renderer,0,0,0,255);
+        SDL_RenderClear(sdl_renderer);
+        SDL_RenderCopy(sdl_renderer,sdl_tex,NULL,&sdl_dst_rect);
+        SDL_RenderPresent(sdl_renderer);
 }
 
 int dd_islost(void)
 {
-	int s;
-
-	if (ddps->lpVtbl->IsLost(ddps)!=DD_OK) return 1;// ddps->lpVtbl->Restore(ddps); else ok++;
-	if (ddbs->lpVtbl->IsLost(ddbs)!=DD_OK) return 1;// ddbs->lpVtbl->Restore(ddbs); else ok++;
-        for (s=0; s<ddcs_used; s++) if (ddcs[s]->lpVtbl->IsLost(ddcs[s])!=DD_OK) return 1;
-
         return 0;
 }
 
 int dd_restore(void)
 {
-	int s;
-        static int cacheflag=0;
-
-	if (ddps->lpVtbl->IsLost(ddps)!=DD_OK) if (ddps->lpVtbl->Restore(ddps)!=DD_OK) return -1;
-	if (ddbs->lpVtbl->IsLost(ddbs)!=DD_OK) if (ddbs->lpVtbl->Restore(ddbs)!=DD_OK) return -1;
-
-        for (s=0; s<ddcs_used; s++) {
-                if (ddcs[s]->lpVtbl->IsLost(ddcs[s])!=DD_OK) {
-                        cacheflag=1;
-                        if (ddcs[s]->lpVtbl->Restore(ddcs[s])!=DD_OK) return -1;
-                }
-        }
-
-        if (cacheflag) { dd_reset_cache(0,0,1); cacheflag=0; }
-
-	dd_black();
-
         return 0;
 }
-
 // cache ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 int vget(int tx, int ty, int tdx, int tdy)
@@ -1779,7 +1468,7 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
 				low_x=1-high_x;
 				low_y=1-high_y;
 
-				irgb=image->rgb[floor(ix)+floor(iy)*image->xres];
+				irgb=image->rgb[(int)floor(ix)+(int)floor(iy)*image->xres];
 
 				if (irgb==rgbcolorkey) {
 					dbr=0;
@@ -1792,10 +1481,10 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
 					dbg=IGET_G(irgb)*low_x*low_y;
 					dbb=IGET_B(irgb)*low_x*low_y;
 					if (!image->a) dba=31*low_x*low_y;
-					else dba=image->a[floor(ix)+floor(iy)*image->xres]*low_x*low_y;
+					else dba=image->a[(int)floor(ix)+(int)floor(iy)*image->xres]*low_x*low_y;
 				}
 
-                                irgb=image->rgb[ceil(ix)+floor(iy)*image->xres];
+                                irgb=image->rgb[(int)ceil(ix)+(int)floor(iy)*image->xres];
 
 				if (irgb==rgbcolorkey) {
 					dbr+=0;
@@ -1808,10 +1497,10 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
 					dbg+=IGET_G(irgb)*high_x*low_y;
 					dbb+=IGET_B(irgb)*high_x*low_y;
 					if (!image->a) dba+=31*high_x*low_y;
-					else dba+=image->a[ceil(ix)+floor(iy)*image->xres]*high_x*low_y;
+					else dba+=image->a[(int)ceil(ix)+(int)floor(iy)*image->xres]*high_x*low_y;
 				}
 
-                                irgb=image->rgb[floor(ix)+ceil(iy)*image->xres];
+                                irgb=image->rgb[(int)floor(ix)+(int)ceil(iy)*image->xres];
 
 				if (irgb==rgbcolorkey) {
 					dbr+=0;
@@ -1824,10 +1513,10 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
 					dbg+=IGET_G(irgb)*low_x*high_y;
 					dbb+=IGET_B(irgb)*low_x*high_y;
 					if (!image->a) dba+=31*low_x*high_y;
-					else dba+=image->a[floor(ix)+ceil(iy)*image->xres]*low_x*high_y;
+					else dba+=image->a[(int)floor(ix)+(int)ceil(iy)*image->xres]*low_x*high_y;
 				}
 
-                                irgb=image->rgb[ceil(ix)+ceil(iy)*image->xres];
+                                irgb=image->rgb[(int)ceil(ix)+(int)ceil(iy)*image->xres];
 
 				if (irgb==rgbcolorkey) {
 					dbr+=0;
@@ -1841,7 +1530,7 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
 					dbb+=IGET_B(irgb)*high_x*high_y;
 					
 					if (!image->a) dba+=31*high_x*high_y;
-					else dba+=image->a[ceil(ix)+ceil(iy)*image->xres]*high_x*high_y;
+					else dba+=image->a[(int)ceil(ix)+(int)ceil(iy)*image->xres]*high_x*high_y;
 				}
 
 
@@ -1975,7 +1664,6 @@ static void sc_make_slow(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned
         sc->apix=xrealloc(sc->apix,sc->acnt*sizeof(APIX),MEM_SC);	
 }
 
-#pragma argsused
 static void sc_make_fast(SYSTEMCACHE *sc, IMAGE *image,signed char sink,unsigned char freeze,unsigned char grid,unsigned char scale,char cr,char cg,char cb,char light,char sat,unsigned short c1v,unsigned short c2v,unsigned short c3v,unsigned short shine,char ml,char ll,char rl,char ul,char dl)
 {
 	int x,y,amax,xm,pos;
@@ -2351,77 +2039,37 @@ void dd_copysprite_callfx_old(int sprite, int scrx, int scry, int fx, int align)
 
 void dd_rect(int sx, int sy, int ex, int ey, unsigned short int color)
 {
-        int x,y,err;
-	unsigned short *ptr;
-	RECT rc;
-	DDBLTFX bltfx;
+        int x,y;
+        unsigned short *ptr;
 
         if (sx<clipsx) sx=clipsx;
         if (sy<clipsy) sy=clipsy;
         if (ex>clipex) ex=clipex;
         if (ey>clipey) ey=clipey;
 
-	if (sx>ex || sy>ey) return;
+        if (sx>=ex || sy>=ey) return;
 
-	if ((ex-sx)*(ey-sy)>100) {	// large rect? use hardware then
-		bzero(&bltfx,sizeof(bltfx));
-		bltfx.dwSize=sizeof(bltfx);
-		bltfx.u5.dwFillColor=color;
-		
-		rc.left=sx+x_offset;
-		rc.top=sy+y_offset;
-		rc.right=ex+x_offset;
-		rc.bottom=ey+y_offset;
-	
-		if ((err=ddbs->lpVtbl->Blt(ddbs,&rc,NULL,NULL,DDBLT_COLORFILL|DDBLT_WAIT,&bltfx))!=DD_OK) {
-			char buf[80];
-			sprintf(buf,"dd_rect(): %d,%d -> %d,%d (%d,%d)",sx,sy,ex,ey,xres,yres);
-			dd_error(buf,err);
-		}
-	} else {
-		if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return;
-	
-		ptr+=(sx+x_offset)+(sy+y_offset)*xres;
-	
-		for (y=sy; y<ey; y++,ptr+=xres-(ex-sx)) {
-			for (x=sx; x<ex; x++,ptr++) {
-				if (ptr-vidptr>=xres*yres || ptr<vidptr) {
-					note("PANIC #3");
-					ptr=vidptr;
-				}
-				*ptr=color;
-			}
-		}
-	
-		dd_unlock_surface(ddbs);
-	}
+        if ((vidptr=ptr=dd_lock_surface(ddbs))==NULL) return;
+
+        ptr+=(sx+x_offset)+(sy+y_offset)*xres;
+
+        for (y=sy; y<ey; y++,ptr+=xres-(ex-sx)) {
+                for (x=sx; x<ex; x++,ptr++) {
+                        if (ptr-vidptr>=xres*yres || ptr<vidptr) {
+                                note("PANIC #3");
+                                ptr=vidptr;
+                        }
+                        *ptr=color;
+                }
+        }
+
+        dd_unlock_surface(ddbs);
 }
 
 void dd_black(void)
 {
-	int err;
-        RECT rc;
-	DDBLTFX bltfx;
-	char buf[256];
-
-
-	bzero(&bltfx,sizeof(bltfx));
-	bltfx.dwSize=sizeof(bltfx);
-	bltfx.u5.dwFillColor=0;
-	
-	rc.left=0;
-	rc.top=0;
-	rc.right=XRES;	//xres;
-	rc.bottom=YRES;	//yres;
-
-	if ((err=ddbs->lpVtbl->Blt(ddbs,&rc,NULL,NULL,DDBLT_COLORFILL|DDBLT_WAIT,&bltfx))!=DD_OK) {
-		//sprintf(buf,"dd_black(ddbs,%d,%d):",xres,yres);
-                dd_error(buf,err);
-	}
-	if ((err=ddbs->lpVtbl->Blt(ddps,&rc,NULL,NULL,DDBLT_COLORFILL|DDBLT_WAIT,&bltfx))!=DD_OK) {
-		//sprintf(buf,"dd_black(ddps,%d,%d):",xres,yres);
-                dd_error(buf,err);
-	}
+        if (!ddbs || !ddbs->pixels) return;
+        memset(ddbs->pixels,0,(size_t)XRES*YRES*sizeof(unsigned short));
 }
 
 void dd_shaded_rect(int sx, int sy, int ex, int ey)
@@ -3619,17 +3267,22 @@ static void vid_blit(struct vid_cache *vc, int sx, int sy, int dx, int dy)
         rc.right=rc.left+dx;
         rc.bottom=rc.top+dy;
 
-	if ((err=ddbs->lpVtbl->BltFast(ddbs,sx+x_offset,sy+y_offset,ddcs[vc->cs],&rc,DDBLTFAST_SRCCOLORKEY|DDBLTFAST_WAIT))!=DD_OK) {
-		char buf[256];
-		sprintf(buf,"vc_blit(): %d,%d -> %d,%d to %d,%d from %d (%d,%d %dx%d) daddy: %d,%d size %dx%d, addx=%d, addy=%d, want size %dx%d",
-			rc.left,rc.top,rc.right,rc.bottom,sx+x_offset,sy+y_offset,vc->cs,vc->px,vc->py,vc->dx,vc->dy,
-			vc->parent ? vc->parent->px : 42,
-			vc->parent ? vc->parent->py : 42,
-			vc->parent ? vc->parent->dx : 42,
-			vc->parent ? vc->parent->dy : 42,
-			addx,addy,dx,dy);
-		dd_error(buf,err);
-	}
+        {
+                unsigned short *src=(unsigned short *)dd_lock_surface(ddcs[vc->cs]);
+                unsigned short *dst=(unsigned short *)dd_lock_surface(ddbs);
+                int xx,yy;
+                (void)err;
+                if (src && dst) {
+                        for (yy=0; yy<dy; yy++) {
+                                unsigned short *srow=src+(rc.top+yy)*ddcs_xres[vc->cs]+rc.left;
+                                unsigned short *drow=dst+(sy+y_offset+yy)*xres+(sx+x_offset);
+                                for (xx=0; xx<dx; xx++) {
+                                        unsigned short pix=srow[xx];
+                                        if (pix!=scrcolorkey) drow[xx]=pix;
+                                }
+                        }
+                }
+        }
 
 	vc_time+=GetTickCount()-start;
 	vc_cnt++;
@@ -3746,40 +3399,23 @@ static void vid_free_cache(struct vid_cache *vc)
 #ifdef DEBUGGING
 void vid_mark(struct vid_cache *vc,int type)
 {
-	int err;
-        RECT rc;
-	DDBLTFX bltfx;
-	
-	bzero(&bltfx,sizeof(bltfx));
-	bltfx.dwSize=sizeof(bltfx);
-	if (type==0) bltfx.u5.dwFillColor=rgb2scr[IRGB(0,0,16)];
-	else if (type==1) bltfx.u5.dwFillColor=rgb2scr[IRGB(16,0,0)];
-	else bltfx.u5.dwFillColor=rgb2scr[IRGB(0,16,0)];
+        unsigned short *ptr;
+        unsigned short c1,c2;
+        int x,y;
 
-	rc.left=vc->px;
-	rc.top=vc->py;
-	rc.right=vc->px+vc->dx;
-	rc.bottom=vc->py+vc->dy;
+        if (!vc || vc->cs<0 || vc->cs>=ddcs_used || !ddcs[vc->cs]) return;
+        ptr=ddcs[vc->cs]->pixels;
+        if (!ptr) return;
 
-	if ((err=ddbs->lpVtbl->Blt(ddcs[vc->cs],&rc,NULL,NULL,DDBLT_COLORFILL|DDBLT_WAIT,&bltfx))!=DD_OK) {
-                dd_error("vid erase1",err);
-	}
-	if (type==0) bltfx.u5.dwFillColor=rgb2scr[IRGB(0,0,31)];
-	else if (type==1) bltfx.u5.dwFillColor=rgb2scr[IRGB(31,0,0)];
-	else bltfx.u5.dwFillColor=rgb2scr[IRGB(0,31,0)];
+        if (type==0) { c1=rgb2scr[IRGB(0,0,16)]; c2=rgb2scr[IRGB(0,0,31)]; }
+        else if (type==1) { c1=rgb2scr[IRGB(16,0,0)]; c2=rgb2scr[IRGB(31,0,0)]; }
+        else { c1=rgb2scr[IRGB(0,16,0)]; c2=rgb2scr[IRGB(0,31,0)]; }
 
-	rc.left=vc->px+1;
-	rc.top=vc->py+1;
-	rc.right=vc->px+vc->dx-1;
-	rc.bottom=vc->py+vc->dy-1;
-
-	if (rc.left>=rc.right || rc.top>=rc.bottom) return;
-
-	if ((err=ddbs->lpVtbl->Blt(ddcs[vc->cs],&rc,NULL,NULL,DDBLT_COLORFILL|DDBLT_WAIT,&bltfx))!=DD_OK) {
-		char buf[80];
-		sprintf(buf,"vid erase2: %d,%d %d,%d (%dx%d at %d,%d)",rc.left,rc.top,rc.right,rc.bottom,vc->dx,vc->dy,vc->px,vc->py);
-                dd_error(buf,err);
-	}
+        for (y=vc->py; y<vc->py+vc->dy; y++) {
+                for (x=vc->px; x<vc->px+vc->dx; x++) {
+                        ptr[x+y*ddcs_xres[vc->cs]]=(x==vc->px || y==vc->py || x==vc->px+vc->dx-1 || y==vc->py+vc->dy-1) ? c1 : c2;
+                }
+        }
 }
 #endif
 
@@ -4256,7 +3892,7 @@ static int sc_blit2(DDFX *ddfx, int sidx, int scrx, int scry)
 };
 
 #ifdef DEVELOPER
-static int children,large,small;
+static int children,large,small_cnt;
 static int used,freed,wasted,w40;
 
 void vid_show_child(struct vid_cache *vc,struct vid_cache *parent,int nr)
@@ -4285,7 +3921,7 @@ void vid_show(int nr)
 	struct vid_cache *vc,*prev=NULL;
 	unsigned int lastvalue=0;
 
-	children=large=small=0;
+	children=large=small_cnt=0;
 	used=freed=wasted=w40=0;
 
 	//printf("large entries:\n");
@@ -4332,7 +3968,7 @@ void vid_show(int nr)
 
 		prev=vc;
 
-		small++;
+		small_cnt++;
 	}
 	if (prev!=vcs_last) {
 		printf("small last not correctly set (%d).\n",nr);
@@ -4341,7 +3977,7 @@ void vid_show(int nr)
 
 	note("dd_tick=%d (%dK %dK %dK)",dd_tick,dd_tick>>2,dd_tick<<2,dd_tick<<6);
 
-	note("used=%d, large=%d, free=%d\n",children,large,small);
+	note("used=%d, large=%d, free=%d\n",children,large,small_cnt);
 	note("Used %dK, Free %dK, Waste %dK, Waste2 %dK\n",used>>9,freed>>9,wasted>>9,w40>>9);
 }
 
@@ -4486,7 +4122,17 @@ int vid_display2(int nr)
 	rc2.right=rc2.left+min(800,ddcs_xmax[nr-1]);
 	rc2.bottom=rc2.top+min(600,ddcs_ymax[nr-1]);
 
-        if ((err=ddbs->lpVtbl->Blt(ddbs,&rc2,ddcs[nr-1],&rc,DDBLT_WAIT,0))!=DD_OK) dd_error("sys_blit()",err);
+        {
+                int w=rc2.right-rc2.left, h=rc2.bottom-rc2.top, yy;
+                (void)err;
+                if (ddbs && ddbs->pixels && nr>0 && nr<=ddcs_used && ddcs[nr-1] && ddcs[nr-1]->pixels) {
+                        for (yy=0; yy<h; yy++) {
+                                memcpy(ddbs->pixels+(rc2.top+yy)*xres+rc2.left,
+                                       ddcs[nr-1]->pixels+(rc.top+yy)*ddcs_xres[nr-1]+rc.left,
+                                       (size_t)w*sizeof(unsigned short));
+                        }
+                }
+        }
 
 	return nr;
 }

@@ -5,8 +5,6 @@
 #include <math.h>
 #include <ctype.h>
 #include <time.h>
-#pragma hdrstop
-
 #define ISCLIENT
 #include "main.h"
 #include "dd.h"
@@ -1853,10 +1851,8 @@ void set_cmd_key_states(void)
         vk_spell=vk_alt;
 
         GetCursorPos(&p);
-        if (dd_windowed) {
-                ScreenToClient(mainwnd,&p);
-                if (dd_scale>1) { p.x/=dd_scale; p.y/=dd_scale; }
-        }
+        ScreenToClient(mainwnd,&p);
+        dd_window_to_logical(p.x,p.y,(int*)&p.x,(int*)&p.y);
         mousex=p.x-x_offset;
         mousey=p.y-y_offset;
 }
@@ -1874,7 +1870,7 @@ static int get_near_ground(int x, int y)
         return mapmn(mapx,mapy);
 }
 
-static int get_near_item(int x, int y, int flag, int small)
+static int get_near_item(int x, int y, int flag, int small_range)
 {
         int mapx,mapy,sx,sy,ex,ey,mn,scrx,scry,nearest=-1,look;
         double dist,nearestdist=100000000;
@@ -1883,7 +1879,7 @@ static int get_near_item(int x, int y, int flag, int small)
 	if (display_help || display_quest) stom(mousex-110,mousey,&mapx,&mapy);
         else stom(mousex,mousey,&mapx,&mapy);
 
-        if (small) look=0; else look=MAPDX;
+        if (small_range) look=0; else look=MAPDX;
 
         sx=max(0,mapx-look);
         sy=max(0,mapy-look);;
@@ -2541,7 +2537,6 @@ static void exec_cmd(int cmd, int a)
 #define GEN_SET_LIGHTEFFECT	5
 #define GEN_FORCE_DH            6 // a developer only
 
-#pragma argsused
 int exec_gen(int gen, int a, char *c)
 {
         switch(gen) {
@@ -3186,7 +3181,7 @@ void gui_keyproc(int wparam)
         }
 }
 
-LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
+LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 {
 	PAINTSTRUCT ps;
         char buf[1024];
@@ -3202,6 +3197,10 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
 	switch (msg) {
 		case    WM_SYSKEYDOWN:
                 case 	WM_KEYDOWN:
+                        if (wparam==VK_F11 || (wparam==VK_RETURN && (GetKeyState(VK_MENU)&0x8000))) {
+                                dd_toggle_fullscreen();
+                                return 0;
+                        }
 #ifdef EDITOR
                         if (editor) editor_keyproc(wparam);
                         else
@@ -3230,6 +3229,7 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                 case WM_SIZE:
                         winxres=LOWORD(lparam);
                         winyres=HIWORD(lparam);
+                        dd_on_resize(winxres,winyres);
 #ifdef EDITOR
                         if (editor) editor_sizeproc();
 #endif
@@ -3242,9 +3242,7 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
 			return 0;
 
                 case WM_MOUSEMOVE:
-                        mousex=(signed short int) LOWORD(lparam);
-                        mousey=(signed short int) HIWORD(lparam);
-                        if (dd_windowed && dd_scale>1) { mousex/=dd_scale; mousey/=dd_scale; }
+                        dd_window_to_logical((signed short int)LOWORD(lparam),(signed short int)HIWORD(lparam),&mousex,&mousey);
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
 #endif
@@ -3254,8 +3252,7 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                                         POINT p;
                                         mousedx+=mousex-(XRES/2);
                                         mousedy+=mousey-(YRES/2);
-                                        p.x=(XRES/2)*(dd_windowed ? dd_scale : 1);
-                                        p.y=(YRES/2)*(dd_windowed ? dd_scale : 1);
+                                        dd_logical_to_window(XRES/2,YRES/2,(int*)&p.x,(int*)&p.y);
                                         ClientToScreen(wnd,&p);
                                         SetCursorPos(p.x,p.y);
                                 }
@@ -3276,8 +3273,7 @@ LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARA
                                 SetCapture(wnd);
                                 mousedx=0;
                                 mousedy=0;
-                                p.x=(XRES/2)*(dd_windowed ? dd_scale : 1);
-                                p.y=(YRES/2)*(dd_windowed ? dd_scale : 1);
+                                dd_logical_to_window(XRES/2,YRES/2,(int*)&p.x,(int*)&p.y);
                                 ClientToScreen(wnd,&p);
                                 SetCursorPos(p.x,p.y);
                                 capbut=butsel;

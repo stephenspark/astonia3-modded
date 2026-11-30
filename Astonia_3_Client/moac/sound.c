@@ -1,540 +1,414 @@
 #include <stdio.h>
-#include <alloc.h>
+#include <stdlib.h>
+#include <string.h>
 #include <fcntl.h>
 #include <io.h>
-#include <stdlib.h>
-#include <windows.h>
-#include <windowsx.h>
-#include <process.h>
-#include <errno.h>
-#include <dsound.h>
 #include <math.h>
+#include <windows.h>
+#include <SDL.h>
+
 #include "main.h"
 #include "dd.h"
-
-/* NOTE: we could speed up sound a lot by caching and re-using buffers containing recently played sounds */
+#include "sound.h"
 
 extern int enable_sound;
-
-LPDIRECTSOUND ds;
-
-char *sound_error(int nr)
-{
-	static char buf[256];
-	char *err;
-	switch(nr) {
-		case DSERR_INVALIDCALL:			err="DSERR_INVALIDCALL"; break;
-		case DSERR_PRIOLEVELNEEDED: 		err="DSERR_PRIOLEVELNEEDED"; break;
-		case DSERR_UNSUPPORTED:			err="DSERR_UNSUPPORTED"; break;
-		case DSERR_UNINITIALIZED:		err="DSERR_UNINITIALIZED"; break;
-		case DSERR_OUTOFMEMORY:			err="DSERR_OUTOFMEMORY"; break;
-		case DSERR_NOAGGREGATION:		err="DSERR_NOAGGREGATION"; break;
-		case DSERR_INVALIDPARAM: 		err="DSERR_INVALIDPARAM"; break;
-		case DSERR_BADFORMAT:			err="DSERR_BADFORMAT"; break;
-		case DSERR_ALLOCATED:			err="DSERR_ALLOCATED"; break;
-		default: 				err="unknown"; break;
-	}
-
-	sprintf(buf,"DDSOUND says: %d (%s)",nr,err);
-
-	return buf;
-}
-
-void sound_caps(void)
-{
-	DSCAPS caps;
-	HRESULT hr;
-
-	bzero(&caps,sizeof(caps));
-	caps.dwSize=sizeof(caps);
-
-	hr=ds->lpVtbl->GetCaps(ds,&caps);
-	if (hr!=DS_OK) { fail("GetCaps: %s",sound_error(hr)); return; }
-
-	if (caps.dwFlags&DSCAPS_CERTIFIED) addline("DSCAPS_CERTIFIED");
-	if (caps.dwFlags&DSCAPS_CONTINUOUSRATE) addline("DSCAPS_CONTINUOUSRATE");
-	if (caps.dwFlags&DSCAPS_EMULDRIVER) addline("DSCAPS_EMULDRIVER");
-	if (caps.dwFlags&DSCAPS_PRIMARY16BIT) addline("DSCAPS_PRIMARY16BIT");
-	if (caps.dwFlags&DSCAPS_PRIMARY8BIT) addline("DSCAPS_PRIMARY8BIT");
-	if (caps.dwFlags&DSCAPS_PRIMARYMONO) addline("DSCAPS_PRIMARYMONO");
-	if (caps.dwFlags&DSCAPS_PRIMARYSTEREO) addline("DSCAPS_PRIMARYSTEREO");
-	if (caps.dwFlags&DSCAPS_SECONDARY16BIT) addline("DSCAPS_SECONDARY16BIT");
-	if (caps.dwFlags&DSCAPS_SECONDARY8BIT) addline("DSCAPS_SECONDARY8BIT");
-	if (caps.dwFlags&DSCAPS_SECONDARYMONO) addline("DSCAPS_SECONDARYMONO");
-	if (caps.dwFlags&DSCAPS_SECONDARYSTEREO) addline("DSCAPS_SECONDARYSTEREO");
-
-	addline("dwMinSecondarySampleRate=%d",caps.dwMinSecondarySampleRate);
-	addline("dwMaxSecondarySampleRate=%d",caps.dwMaxSecondarySampleRate);
-
-	addline("dwMaxHwMixingStaticBuffers=%d",caps.dwMaxHwMixingStaticBuffers);
-	addline("dwPlayCpuOverheadSwBuffers=%d",caps.dwPlayCpuOverheadSwBuffers);
-	addline("dwTotalHwMemBytes=%d",caps.dwTotalHwMemBytes);
-}
-
-
-int init_sound(HWND hwnd)
-{
-	//LPDIRECTSOUNDBUFFER pb=NULL;
-	//PCMWAVEFORMAT pcmwf;
-	//DSBUFFERDESC buffdesc;
-        HRESULT hr;
-
-	if (!enable_sound) return -1;
-
-	hr=DirectSoundCreate(NULL,&ds,NULL);
-	if (hr!=DS_OK) { enable_sound=0; fail("DirectSoundCreate: %s",sound_error(hr)); sound_caps(); return -1; }
-
-	hr=ds->lpVtbl->SetCooperativeLevel(ds,hwnd,DSSCL_EXCLUSIVE);
-	if (hr!=DS_OK) { enable_sound=0; fail("SetCooperativeLevel: %s",sound_error(hr)); sound_caps(); return -1; }
-
-	/*memset(&pcmwf,0,sizeof(PCMWAVEFORMAT));
-	pcmwf.wf.wFormatTag=WAVE_FORMAT_PCM;
-	pcmwf.wf.nChannels=2;
-	pcmwf.wf.nSamplesPerSec=44100;
-	pcmwf.wf.nBlockAlign=2;
-	pcmwf.wf.nAvgBytesPerSec=pcmwf.wf.nSamplesPerSec*pcmwf.wf.nBlockAlign;
-	pcmwf.wBitsPerSample=8;
-
-	buffdesc.dwSize=sizeof(DSBUFFERDESC);
-	buffdesc.dwFlags=DSBCAPS_PRIMARYBUFFER;	//|DSBCAPS_CTRLVOLUME|DSBCAPS_CTRLPAN;
-	buffdesc.dwReserved=0;
-	buffdesc.dwBufferBytes=0;
-	buffdesc.lpwfxFormat=NULL;
-
-	hr=ds->lpVtbl->CreateSoundBuffer(ds,&buffdesc,&pb,NULL);
-	if (hr!=DS_OK) { fail("CreateSoundBuffer"); enable_sound=0; return -1; }
-
-	hr=pb->lpVtbl->SetFormat(pb,(LPCWAVEFORMATEX)&pcmwf);
-	if (hr!=DS_OK) { fail("SetFormat"); enable_sound=0; return -1; }
-
-	hr=pb->lpVtbl->Play(pb,0,0,DSBPLAY_LOOPING);
-	if (hr!=DD_OK) { fail("Play: %d",hr); enable_sound=0; return -1; }  */
-
-        return 0;
-}
+int silly_sound = 0;
 
 struct snd_pak
 {
-        unsigned int start;
+	unsigned int start;
 	unsigned int size;
 	unsigned int freq;
 };
 
-#ifdef DEVELOPER
-static char *sfx_name[]={
-	"..\\sfx\\null.wav",			//0
-	"..\\sfx\\sdemonawaken.wav",		//1
-        "..\\sfx\\door.wav",			//2
-	"..\\sfx\\door2.wav",			//3
-	"..\\sfx\\man_dead.wav",		//4
-	"..\\sfx\\thunderrumble3.wav",		//5
-	"..\\sfx\\explosion.wav",		//6
-	"..\\sfx\\hit_body2.wav",		//7
-	"..\\sfx\\miss.wav",			//8
-	"..\\sfx\\man_hurt.wav",		//9
-	"..\\sfx\\pigeon.wav",			//10
-	"..\\sfx\\crow.wav",			//11
-	"..\\sfx\\crow2.wav",			//12
-	"..\\sfx\\laughingman6.wav",		//13
-	"..\\sfx\\drip1.wav",			//14
-	"..\\sfx\\drip2.wav",			//15
-	"..\\sfx\\drip3.wav",			//16
-	"..\\sfx\\howl1.wav",			//17
-	"..\\sfx\\howl2.wav",			//18
-	"..\\sfx\\bird1.wav",			//19
-	"..\\sfx\\bird2.wav",			//20
-	"..\\sfx\\bird3.wav",			//21
-	"..\\sfx\\catmeow2.wav",		//22
-	"..\\sfx\\cricket.wav",			//23
-	"..\\sfx\\specht.wav",			//24
-	"..\\sfx\\haeher.wav",			//25
-	"..\\sfx\\owl1.wav",			//26
-	"..\\sfx\\owl2.wav",			//27
-	"..\\sfx\\owl3.wav",			//28
-	"..\\sfx\\magic.wav",			//29
-	"..\\sfx\\flash.wav",			//30	lightning strike
-	"..\\sfx\\scarynote.wav",		//31	freeze
-	"..\\sfx\\woman_hurt.wav",		//32
-	"..\\sfx\\woman_dead.wav",		//33
-	"..\\sfx\\parry1.wav",			//34
-	"..\\sfx\\parry2.wav",			//35
-	"..\\sfx\\dungeon_breath1.wav",		//36
-	"..\\sfx\\dungeon_breath2.wav",		//37
-	"..\\sfx\\pents_mood1.wav",		//38
-	"..\\sfx\\pents_mood2.wav",		//39
-	"..\\sfx\\pents_mood3.wav",		//40
-	"..\\sfx\\ancient_activate.wav",	//41
-	"..\\sfx\\pent_activate.wav",		//42
-	"..\\sfx\\ancient_runout.wav",		//43
+#define MAX_CACHED_SOUNDS 256
+#define MAX_VOICES        32
+#define MIX_FREQ          44100
 
-	"..\\sfx\\bubble1.wav",			//44
-	"..\\sfx\\bubble2.wav",			//45
-	"..\\sfx\\bubble3.wav",			//46
-	"..\\sfx\\whale1.wav",			//47
-	"..\\sfx\\whale2.wav",			//48
-	"..\\sfx\\whale3.wav",			//49
-	
-	NULL
+struct cached_sound
+{
+	int loaded;
+	int failed;
+	unsigned int freq;
+	unsigned int len;       /* sample count (8-bit unsigned mono -> int16 mono) */
+	short *samples;
 };
 
-#define SHDRSIZE	46
-
-void analyze_hdr(unsigned char *ptr,int *pfreq,int *plen)
+struct active_voice
 {
-	/*note("chunk ID %4.4s",(ptr+0));
-	note("chunk size %d",*(unsigned int*)(ptr+4));
-	note("chunk format %d",*(unsigned int*)(ptr+8));
-
-	note("sub chunk 1 ID %4.4s",(ptr+12));
-	note("sub chunk 1 size %d",*(unsigned int*)(ptr+16));
-
-	note("sub chunk 2 ID %4.4s",(ptr+38));
-	note("sub chunk 2 size %d",*(unsigned int*)(ptr+42));*/
-
-	if (plen) *plen=*(unsigned int*)(ptr+42);
-	if (pfreq) *pfreq=*(unsigned int*)(ptr+24);
-}
-
-void make_sound_pak(void)
-{
-	struct snd_pak *sp=NULL;
-	unsigned char *data=NULL;
-	unsigned char hdr[256];
-	int maxsp=0,handle,size=0,tmp,n,freq,len;
-
-	while (sfx_name[maxsp]) {
-		sp=xrealloc(sp,sizeof(struct snd_pak)*(maxsp+1),MEM_TEMP);
-		handle=open(sfx_name[maxsp],O_RDONLY|O_BINARY);
-		if (handle==-1) {
-			fail("file %s not found",sfx_name[maxsp]);
-			exit(1);
-		}
-		read(handle,hdr,SHDRSIZE); analyze_hdr(hdr,&freq,&len); if (len<0 || len>1024*1024) {
-			fail("wav format unrecogniced: len=%d",len);
-			exit(1);
-		}
-                lseek(handle,SHDRSIZE,SEEK_SET);
-
-		data=xrealloc(data,size+len,MEM_TEMP);
-		read(handle,data+size,len); close(handle);
-		sp[maxsp].start=size; sp[maxsp].size=len; sp[maxsp].freq=freq; size+=len;
-		maxsp++;
-	}
-
-	for (n=0; n<maxsp; n++) {
-		sp[n].start+=sizeof(struct snd_pak)*maxsp;
-		note("sp[%d].start=%d, sp[%d].size=%d, sp[%d].freq=%d",n,sp[n].start,n,sp[n].size,n,sp[n].freq);
-	}
-
-	handle=open("sound.pak",O_WRONLY|O_BINARY|O_TRUNC|O_CREAT,0666);
-	write(handle,sp,sizeof(struct snd_pak)*maxsp);
-	write(handle,data,size);
-	close(handle);
-
-	note("%d sounds, %d bytes header, %dK content, %dK total",
-	     maxsp,maxsp*sizeof(struct snd_pak),size>>10,(size+maxsp*sizeof(struct snd_pak))>>10);
-}
-#endif
-
-struct sbuf
-{
-	LPDIRECTSOUNDBUFFER sb;	
+	int active;
 	int nr;
-	struct sbuf *next;
+	const short *samples;
+	unsigned int len;
+	double pos;
+	double step;
+	float gain_l;
+	float gain_r;
 };
 
-struct sbuf *trash=NULL;
-int sbuf_cnt=0;
+static SDL_AudioDeviceID audio_dev = 0;
+static int mix_freq = MIX_FREQ;
+static struct cached_sound sound_cache[MAX_CACHED_SOUNDS];
+static struct active_voice voices[MAX_VOICES];
 
-#define SILLY_FREQ	22050
-
-static int orig_freq,orig_size;
-int silly_sound=0;
-
-static void convert_pak(struct snd_pak *sp)
+static void SDLCALL sdl_audio_callback(void *userdata, Uint8 *stream, int len)
 {
-	orig_freq=sp->freq;
-	orig_size=sp->size;
+	int frames = len / (int)(2 * sizeof(short));
+	short *out = (short *)stream;
+	int i, v;
 
-	sp->size=(double)sp->size*SILLY_FREQ/sp->freq-ceil((double)SILLY_FREQ/sp->freq);
-	sp->freq=SILLY_FREQ;
+	(void)userdata;
+	memset(stream, 0, (size_t)len);
+
+	for (i = 0; i < frames; i++) {
+		float mix_l = 0.0f;
+		float mix_r = 0.0f;
+
+		for (v = 0; v < MAX_VOICES; v++) {
+			struct active_voice *vc = &voices[v];
+			unsigned int idx;
+			float frac, s0, s1, s;
+
+			if (!vc->active) continue;
+
+			idx = (unsigned int)vc->pos;
+			if (idx >= vc->len) {
+				vc->active = 0;
+				continue;
+			}
+
+			frac = (float)(vc->pos - (double)idx);
+			s0 = (float)vc->samples[idx];
+			s1 = (idx + 1 < vc->len) ? (float)vc->samples[idx + 1] : 0.0f;
+			s = s0 + (s1 - s0) * frac;
+
+			mix_l += s * vc->gain_l;
+			mix_r += s * vc->gain_r;
+
+			vc->pos += vc->step;
+			if ((unsigned int)vc->pos >= vc->len) {
+				vc->active = 0;
+			}
+		}
+
+		if (mix_l > 32767.0f) mix_l = 32767.0f;
+		else if (mix_l < -32768.0f) mix_l = -32768.0f;
+		if (mix_r > 32767.0f) mix_r = 32767.0f;
+		else if (mix_r < -32768.0f) mix_r = -32768.0f;
+
+		out[i * 2 + 0] = (short)mix_l;
+		out[i * 2 + 1] = (short)mix_r;
+	}
 }
 
-/*static void expensive_convert_data(int handle,unsigned char *dst,int size)
+int init_sound(HWND hwnd)
 {
-	int n,val;
-	unsigned char *src;
-	double pos,high,low;
+	SDL_AudioSpec want, have;
 
-	src=xmalloc(orig_size,MEM_TEMP);
-	read(handle,src,orig_size);
+	(void)hwnd;
+	if (!enable_sound) return -1;
 
-	for (n=0; n<size; n++) {
-		pos=(double)n*orig_freq/SILLY_FREQ;
-		
-		high=pos-floor(pos);
-		low=1-high;
-		
-		dst[n]=src[ceil(pos)]*high+src[floor(pos)]*low;
-		//if (n%1000==0) note("pos=%.2f high=%.2f low=%.2f src_high=%d, src_low=%d, res=%d",pos,high,low,src[ceil(pos)],src[floor(pos)],dst[n]);
+	if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0) {
+		if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+			fail("SDL_InitSubSystem(AUDIO): %s", SDL_GetError());
+			enable_sound = 0;
+			return -1;
+		}
 	}
 
-	free(src);
-}*/
+	memset(&want, 0, sizeof(want));
+	want.freq = MIX_FREQ;
+	want.format = AUDIO_S16SYS;
+	want.channels = 2;
+	want.samples = 1024;
+	want.callback = sdl_audio_callback;
 
-static void convert_data(int handle,unsigned char *dst,int size)
-{
-	int n;
-	unsigned char *src;
-
-	src=xmalloc(orig_size,MEM_TEMP);
-	read(handle,src,orig_size);
-
-	for (n=0; n<size; n++) {
-                dst[n]=src[n*orig_freq/SILLY_FREQ];		
+	audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+	if (!audio_dev) {
+		fail("SDL_OpenAudioDevice: %s", SDL_GetError());
+		enable_sound = 0;
+		return -1;
 	}
 
-	free(src);
+	mix_freq = have.freq > 0 ? have.freq : MIX_FREQ;
+	memset(voices, 0, sizeof(voices));
+	SDL_PauseAudioDevice(audio_dev, 0);
+
+	note("SDL2 audio initialized: %d Hz, %d ch, %d samples", have.freq, have.channels, have.samples);
+	return 0;
 }
 
-void play_pak_sound(int nr,int vol,int p)
+void sound_exit(void)
 {
-	LPDIRECTSOUNDBUFFER sb;
-	PCMWAVEFORMAT pcmwf;
-	DSBUFFERDESC buffdesc;
-        HRESULT hr;
-	int handle;
+	int i;
+
+	if (audio_dev) {
+		SDL_CloseAudioDevice(audio_dev);
+		audio_dev = 0;
+	}
+	for (i = 0; i < MAX_CACHED_SOUNDS; i++) {
+		if (sound_cache[i].samples) {
+			xfree(sound_cache[i].samples);
+			sound_cache[i].samples = NULL;
+		}
+		sound_cache[i].loaded = 0;
+		sound_cache[i].failed = 0;
+	}
+	if (SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) {
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+	}
+}
+
+static struct cached_sound *load_pak_sound(int nr)
+{
+	struct cached_sound *cs;
 	struct snd_pak sp;
-	void *ptr1,*ptr2;
-	unsigned long size1,size2;
-	struct sbuf *sbuf;
+	unsigned char *raw;
+	int handle;
+	unsigned int i;
 
-	if (!enable_sound) return;
-	if (sbuf_cnt>15) return;
+	if (nr < 0 || nr >= MAX_CACHED_SOUNDS) return NULL;
+	cs = &sound_cache[nr];
+	if (cs->loaded) return cs;
+	if (cs->failed) return NULL;
 
-	// force volume and pan to sane values
-	if (vol>0) vol=0;
-	if (vol<-9999) vol=-9999;
+	handle = open("sound.pak", O_RDONLY | O_BINARY);
+	if (handle == -1) {
+		cs->failed = 1;
+		return NULL;
+	}
 
-	if (p>9999) p=9999;
-	if (p<-9999) p=-9999;
+	if (lseek(handle, (long)(nr * sizeof(sp)), SEEK_SET) == -1 ||
+	    read(handle, &sp, sizeof(sp)) != (int)sizeof(sp) ||
+	    sp.size == 0 || sp.size > 4 * 1024 * 1024 || sp.freq == 0) {
+		close(handle);
+		cs->failed = 1;
+		return NULL;
+	}
 
-	// read size and frequency
-	handle=open("sound.pak",O_RDONLY|O_BINARY);
-	lseek(handle,nr*sizeof(sp),SEEK_SET);
-	read(handle,&sp,sizeof(sp));
+	raw = (unsigned char *)xmalloc((int)sp.size, MEM_TEMP);
+	if (!raw) {
+		close(handle);
+		cs->failed = 1;
+		return NULL;
+	}
 
-	if (silly_sound) convert_pak(&sp);
-
-	// create wave header with frequency from pak
-	memset(&pcmwf,0,sizeof(PCMWAVEFORMAT));
-	pcmwf.wf.wFormatTag=WAVE_FORMAT_PCM;
-	pcmwf.wf.nChannels=1;
-	pcmwf.wf.nSamplesPerSec=sp.freq;
-	pcmwf.wf.nBlockAlign=1;
-	pcmwf.wf.nAvgBytesPerSec=pcmwf.wf.nSamplesPerSec*pcmwf.wf.nBlockAlign;
-	pcmwf.wBitsPerSample=8;
-
-	// create buffer description with size from pak
-	memset(&buffdesc,0,sizeof(buffdesc));
-	buffdesc.dwSize=sizeof(buffdesc);
-	buffdesc.dwFlags=DSBCAPS_CTRLPAN|DSBCAPS_CTRLVOLUME;	//|DSBCAPS_GLOBALFOCUS;
-	buffdesc.dwBufferBytes=sp.size;
-	buffdesc.lpwfxFormat=(LPWAVEFORMATEX)&pcmwf;
-
-	// create sound buffer with freq/size
-        hr=ds->lpVtbl->CreateSoundBuffer(ds,&buffdesc,&sb,NULL);
-	if (hr!=DS_OK) { fail("CreateSoundBuffer: %s",sound_error(hr)); sound_caps(); close(handle); enable_sound=0; return; }	
-
-	// get write pointer to sound buffer
-	hr=sb->lpVtbl->Lock(sb,0,sp.size,&ptr1,&size1,&ptr2,&size2,0);
-	if (hr!=DD_OK) { fail("Lock: %s",sound_error(hr)); sound_caps(); close(handle); enable_sound=0; return; }
-
-	// fill sound buffer with data
-	lseek(handle,sp.start,SEEK_SET);
-	if (silly_sound) {
-		convert_data(handle,ptr1,size1);
-	} else {			
-		read(handle,ptr1,size1);		
+	if (lseek(handle, (long)sp.start, SEEK_SET) == -1 ||
+	    read(handle, raw, sp.size) != (int)sp.size) {
+		xfree(raw);
+		close(handle);
+		cs->failed = 1;
+		return NULL;
 	}
 	close(handle);
 
-	//note("playing sample %d, size %d, freq %d",nr,sp.size,sp.freq);
+	cs->samples = (short *)xmalloc((int)(sp.size * sizeof(short)), MEM_GLOB);
+	if (!cs->samples) {
+		xfree(raw);
+		cs->failed = 1;
+		return NULL;
+	}
 
-	// and play it
-	hr=sb->lpVtbl->Play(sb,0,0,0);
-	if (hr!=DD_OK) { fail("Play: %s",sound_error(hr)); sound_caps(); enable_sound=0; return; }
-	hr=sb->lpVtbl->SetVolume(sb,vol);
-	if (hr!=DD_OK) { fail("SetVolume: %s",sound_error(hr)); sound_caps(); enable_sound=0; return; }
-	hr=sb->lpVtbl->SetPan(sb,p);
-	if (hr!=DD_OK) { fail("SetPan: %s",sound_error(hr)); sound_caps(); enable_sound=0; return; }
+	for (i = 0; i < sp.size; i++) {
+		cs->samples[i] = (short)(((int)raw[i] - 128) << 8);
+	}
+	xfree(raw);
 
-	// add sound buffer to list, to allow later deletion
-	sbuf=xcalloc(sizeof(struct sbuf),MEM_TEMP);
-        sbuf->sb=sb;
-	sbuf->nr=nr;
-	
-	sbuf->next=trash;
-        trash=sbuf;
-	sbuf_cnt++;
-
-	//note("req to play sound %d (%d,%d)",nr,vol,p);
-	if (sbuf_cnt>10) note("sbuf_cnt=%d",sbuf_cnt);	
+	cs->freq = sp.freq;
+	cs->len = sp.size;
+	cs->loaded = 1;
+	return cs;
 }
 
-// sound garbage collection: remove all sound buffer which have finished playing
+void play_pak_sound(int nr, int vol, int p)
+{
+	struct cached_sound *cs;
+	float base_gain, gain_l, gain_r;
+	int v, slot = -1;
+
+	if (!enable_sound || !audio_dev) return;
+
+	if (vol > 0) vol = 0;
+	if (vol < -9999) vol = -9999;
+	if (p > 9999) p = 9999;
+	if (p < -9999) p = -9999;
+
+	cs = load_pak_sound(nr);
+	if (!cs) return;
+
+	/* Convert DirectSound millibel volume [-9999..0] and pan [-9999..+9999] to linear gains */
+	base_gain = (vol <= -9999) ? 0.0f : powf(10.0f, (float)vol / 2000.0f);
+	gain_l = base_gain;
+	gain_r = base_gain;
+	if (p < 0) {
+		gain_r *= powf(10.0f, (float)p / 2000.0f);
+	} else if (p > 0) {
+		gain_l *= powf(10.0f, (float)(-p) / 2000.0f);
+	}
+
+	SDL_LockAudioDevice(audio_dev);
+	for (v = 0; v < MAX_VOICES; v++) {
+		if (!voices[v].active) {
+			slot = v;
+			break;
+		}
+	}
+	if (slot != -1) {
+		voices[slot].nr = nr;
+		voices[slot].samples = cs->samples;
+		voices[slot].len = cs->len;
+		voices[slot].pos = 0.0;
+		voices[slot].step = (double)cs->freq / (double)mix_freq;
+		voices[slot].gain_l = gain_l;
+		voices[slot].gain_r = gain_r;
+		voices[slot].active = 1;
+	}
+	SDL_UnlockAudioDevice(audio_dev);
+}
+
 void sound_gc(void)
 {
-	int panic=0;
-	struct sbuf *sbuf,*prev,*next;
-	DWORD status;
-	HRESULT hr;
-
-	if (!enable_sound) return;
-
-	for (sbuf=trash,prev=NULL; sbuf && panic++<99; sbuf=next) {
-		next=sbuf->next;
-                hr=sbuf->sb->lpVtbl->GetStatus(sbuf->sb,&status);
-		if (hr!=DS_OK || (status&DSBSTATUS_PLAYING)==0) {
-			sbuf->sb->lpVtbl->Release(sbuf->sb);
-			if (prev) prev->next=sbuf->next;
-			else trash=sbuf->next;
-			xfree(sbuf);
-			sbuf_cnt--;
-			//note("released buffer %p (%d)",sbuf,sbuf_cnt);
-		} else {
-			//note("not released buffer %p (%d)",sbuf,sbuf_cnt);
-			prev=sbuf;
-		}
-	}
+	/* Voices are recycled automatically in the SDL2 audio callback. */
 }
 
 void sound_display(void)
 {
-	int panic=0,y=70;
-	struct sbuf *sbuf;
+	int v, y = 70;
 
-	if (!enable_sound) return;
+	if (!enable_sound || !audio_dev) return;
 
-	for (sbuf=trash; sbuf && panic++<99; sbuf=sbuf->next) {
-		dd_drawtext_fmt(5,y,0x7fff,DD_SMALL|DD_FRAME,"snd: %3d",sbuf->nr); y+=10;		
+	SDL_LockAudioDevice(audio_dev);
+	for (v = 0; v < MAX_VOICES; v++) {
+		if (voices[v].active) {
+			dd_drawtext_fmt(5, y, 0x7fff, DD_SMALL | DD_FRAME, "snd: %3d", voices[v].nr);
+			y += 10;
+		}
 	}
+	SDL_UnlockAudioDevice(audio_dev);
 }
 
-/*void play_pak_sound_trans(int nr,int vol,int p,int trans)
+#ifdef DEVELOPER
+static char *sfx_name[] = {
+	"..\\sfx\\null.wav",
+	"..\\sfx\\sdemonawaken.wav",
+	"..\\sfx\\door.wav",
+	"..\\sfx\\door2.wav",
+	"..\\sfx\\man_dead.wav",
+	"..\\sfx\\thunderrumble3.wav",
+	"..\\sfx\\explosion.wav",
+	"..\\sfx\\hit_body2.wav",
+	"..\\sfx\\miss.wav",
+	"..\\sfx\\man_hurt.wav",
+	"..\\sfx\\pigeon.wav",
+	"..\\sfx\\crow.wav",
+	"..\\sfx\\crow2.wav",
+	"..\\sfx\\laughingman6.wav",
+	"..\\sfx\\drip1.wav",
+	"..\\sfx\\drip2.wav",
+	"..\\sfx\\drip3.wav",
+	"..\\sfx\\howl1.wav",
+	"..\\sfx\\howl2.wav",
+	"..\\sfx\\bird1.wav",
+	"..\\sfx\\bird2.wav",
+	"..\\sfx\\bird3.wav",
+	"..\\sfx\\catmeow2.wav",
+	"..\\sfx\\cricket.wav",
+	"..\\sfx\\specht.wav",
+	"..\\sfx\\haeher.wav",
+	"..\\sfx\\owl1.wav",
+	"..\\sfx\\owl2.wav",
+	"..\\sfx\\owl3.wav",
+	"..\\sfx\\magic.wav",
+	"..\\sfx\\flash.wav",
+	"..\\sfx\\scarynote.wav",
+	"..\\sfx\\woman_hurt.wav",
+	"..\\sfx\\woman_dead.wav",
+	"..\\sfx\\parry1.wav",
+	"..\\sfx\\parry2.wav",
+	"..\\sfx\\dungeon_breath1.wav",
+	"..\\sfx\\dungeon_breath2.wav",
+	"..\\sfx\\pents_mood1.wav",
+	"..\\sfx\\pents_mood2.wav",
+	"..\\sfx\\pents_mood3.wav",
+	"..\\sfx\\ancient_activate.wav",
+	"..\\sfx\\pent_activate.wav",
+	"..\\sfx\\ancient_runout.wav",
+	"..\\sfx\\bubble1.wav",
+	"..\\sfx\\bubble2.wav",
+	"..\\sfx\\bubble3.wav",
+	"..\\sfx\\whale1.wav",
+	"..\\sfx\\whale2.wav",
+	"..\\sfx\\whale3.wav",
+	NULL
+};
+
+#define SHDRSIZE 46
+
+static void analyze_hdr(unsigned char *ptr, int *pfreq, int *plen)
 {
-	LPDIRECTSOUNDBUFFER sb;
-	PCMWAVEFORMAT pcmwf;
-	DSBUFFERDESC buffdesc;
-        HRESULT hr;
-	int handle;
-	struct snd_pak sp;
-	void *ptr1,*ptr2;
-	unsigned long size1,size2;
-	struct sbuf *sbuf;
+	if (plen) *plen = *(unsigned int *)(ptr + 42);
+	if (pfreq) *pfreq = *(unsigned int *)(ptr + 24);
+}
 
-	if (!enable_sound) return;
-	if (sbuf_cnt>15) return;
+void make_sound_pak(void)
+{
+	struct snd_pak *sp = NULL;
+	unsigned char *data = NULL;
+	unsigned char hdr[256];
+	int maxsp = 0, handle, size = 0, n, freq, len;
 
-	// force volume and pan to sane values
-	if (vol>0) vol=0;
-	if (vol<-9999) vol=-9999;
+	while (sfx_name[maxsp]) {
+		sp = xrealloc(sp, sizeof(struct snd_pak) * (maxsp + 1), MEM_TEMP);
+		handle = open(sfx_name[maxsp], O_RDONLY | O_BINARY);
+		if (handle == -1) {
+			fail("file %s not found", sfx_name[maxsp]);
+			exit(1);
+		}
+		read(handle, hdr, SHDRSIZE);
+		analyze_hdr(hdr, &freq, &len);
+		if (len < 0 || len > 1024 * 1024) {
+			fail("wav format unrecognized: len=%d", len);
+			exit(1);
+		}
+		lseek(handle, SHDRSIZE, SEEK_SET);
 
-	if (p>9999) p=9999;
-	if (p<-9999) p=-9999;
+		data = xrealloc(data, size + len, MEM_TEMP);
+		read(handle, data + size, len);
+		close(handle);
+		sp[maxsp].start = size;
+		sp[maxsp].size = len;
+		sp[maxsp].freq = freq;
+		size += len;
+		maxsp++;
+	}
 
-	// read size and frequency
-	handle=open("sound.pak",O_RDONLY|O_BINARY);
-	lseek(handle,nr*sizeof(sp),SEEK_SET);
-	read(handle,&sp,sizeof(sp));
+	for (n = 0; n < maxsp; n++) {
+		sp[n].start += sizeof(struct snd_pak) * maxsp;
+		note("sp[%d].start=%d, sp[%d].size=%d, sp[%d].freq=%d", n, sp[n].start, n, sp[n].size, n, sp[n].freq);
+	}
 
-	// create wave header with frequency from pak
-	memset(&pcmwf,0,sizeof(PCMWAVEFORMAT));
-	pcmwf.wf.wFormatTag=WAVE_FORMAT_PCM;
-	pcmwf.wf.nChannels=1;
-	pcmwf.wf.nSamplesPerSec=(sp.freq*trans)/1000;
-	pcmwf.wf.nBlockAlign=1;
-	pcmwf.wf.nAvgBytesPerSec=pcmwf.wf.nSamplesPerSec*pcmwf.wf.nBlockAlign;
-	pcmwf.wBitsPerSample=8;
-
-	// create buffer description with size from pak
-	buffdesc.dwSize=sizeof(DSBUFFERDESC);
-	buffdesc.dwFlags=DSBCAPS_CTRLPAN|DSBCAPS_CTRLVOLUME|DSBCAPS_GLOBALFOCUS;
-	buffdesc.dwReserved=0;
-	buffdesc.dwBufferBytes=sp.size;
-	buffdesc.lpwfxFormat=(LPWAVEFORMATEX)&pcmwf;
-
-	// create sound buffer with freq/size
-        hr=ds->lpVtbl->CreateSoundBuffer(ds,&buffdesc,&sb,NULL);
-	if (hr!=DS_OK) { fail("CreateSoundBuffer 3"); close(handle); return; }	
-
-	// get write pointer to sound buffer
-	hr=sb->lpVtbl->Lock(sb,0,sp.size,&ptr1,&size1,&ptr2,&size2,0);
-	if (hr!=DD_OK) { fail("Lock"); return; }
-
-	// fill sound buffer with data
-	lseek(handle,sp.start,SEEK_SET);
-	read(handle,ptr1,size1);
+	handle = open("sound.pak", O_WRONLY | O_BINARY | O_TRUNC | O_CREAT, 0666);
+	write(handle, sp, sizeof(struct snd_pak) * maxsp);
+	write(handle, data, size);
 	close(handle);
 
-	// and play it
-	hr=sb->lpVtbl->Play(sb,0,0,0);
-	if (hr!=DD_OK) { fail("Play"); return; }
-	hr=sb->lpVtbl->SetVolume(sb,vol);
-	if (hr!=DD_OK) { fail("SetVolume"); return; }
-	hr=sb->lpVtbl->SetPan(sb,p);
-	if (hr!=DD_OK) { fail("SetPan"); return; }
+	note("%d sounds, %d bytes header, %dK content, %dK total",
+	     maxsp, (int)(sizeof(struct snd_pak) * maxsp), size >> 10, (int)((size + sizeof(struct snd_pak) * maxsp) >> 10));
+}
+#endif
 
-	// add sound buffer to list, to allow later deletion
-	sbuf=xcalloc(sizeof(struct sbuf),MEM_TEMP);
-        sbuf->sb=sb;
-	
-	sbuf->next=trash;
-        trash=sbuf;
-	sbuf_cnt++;
-
-	//note("req to play sound %d (%d,%d)",nr,vol,p);
-	if (sbuf_cnt>10) note("sbuf_cnt=%d",sbuf_cnt);	
-}*/
-
-#define MOODNEXT	(1000/4)
+#define MOODNEXT (1000 / 4)
 
 void sound_mood(void)
 {
-        static int next=0,step=0;
+	static int next = 0, step = 0;
 	int diff;
 
-	if (!step) next=GetTickCount();
-	diff=GetTickCount()-next;
-	if (diff<0) return;
-	if (diff>40) {
-		//note("sound slow: %d",diff);
-		next=GetTickCount();
-	}
-	
-        /*switch(step%32) {
-		case 0:		play_pak_sound_trans(30,400,0,1000); break;
-		case 2:		play_pak_sound_trans(30,400,0,1000); break;
-		case 4:		play_pak_sound_trans(30,400,0,1000); break;
-		case 6:		play_pak_sound_trans(30,400,0,1000); break;
-		case 7:		play_pak_sound_trans(30,400,0,1000-83); break;
-		case 8:		play_pak_sound_trans(30,400,0,1000); break;
-		case 10:	play_pak_sound_trans(30,400,0,1000); break;
-		case 12:	play_pak_sound_trans(30,400,0,1000); break;
-		case 14:	play_pak_sound_trans(30,400,0,1000); break;
-		case 15:	play_pak_sound_trans(30,400,0,1000-83); break;
-		case 16:	play_pak_sound_trans(30,400,0,1000); break;
-		case 18:	play_pak_sound_trans(30,400,0,1000); break;
-		case 20:	play_pak_sound_trans(30,400,0,1000); break;
-		case 22:	play_pak_sound_trans(30,400,0,1000); break;
-		case 23:	play_pak_sound_trans(30,400,0,1000-83); break;
-		case 24:	play_pak_sound_trans(30,400,0,1000-83-76); break;
-		case 26:	play_pak_sound_trans(30,400,0,1000-83-76); break;
-		case 28:	play_pak_sound_trans(30,400,0,1000-83-76); break;
-		case 30:	play_pak_sound_trans(30,400,0,1000-83-76); break;
-		case 31:	play_pak_sound_trans(30,400,0,1000-83); break;
-	}*/
+	if (!step) next = GetTickCount();
+	diff = GetTickCount() - next;
+	if (diff < 0) return;
+	if (diff > 40) next = GetTickCount();
 
-	next+=MOODNEXT;
+	next += MOODNEXT;
 	step++;
 }

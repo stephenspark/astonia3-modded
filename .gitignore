@@ -10,6 +10,7 @@ Astonia_3_Client/moac/moac.exe
 Astonia_3_Client/moac/backup.exe
 Astonia_3_Client/moac/moac.log
 Astonia_3_Client/moac/conflict.dat
+Astonia_3_Client/moac/build/
 game/
 
 # Server build artifacts & runtime logs

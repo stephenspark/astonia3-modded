@@ -2,8 +2,6 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <math.h>
-#pragma hdrstop
-
 #include "main.h"
 #include "dd.h"
 #define ISCLIENT
@@ -2090,7 +2088,6 @@ void editor_keyproc(int wparam)
 
 int docharview=0,dochar=30;
 
-#pragma argsused
 void editor_tinproc(int t, char *buf)
 {
         int sprite,num;

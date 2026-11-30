@@ -1,6 +1,5 @@
 #include <windows.h>
 #include <stdio.h>
-#pragma hdrstop
 #include "main.h"
 #include "edit.h"
 

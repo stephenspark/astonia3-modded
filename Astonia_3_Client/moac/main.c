@@ -5,8 +5,6 @@
 #include <stdio.h>
 #include <io.h>
 #include <fcntl.h>
-#pragma hdrstop
-#include <dsound.h>
 #define ISCLIENT
 #include "main.h"
 #include "client.h"
@@ -17,7 +15,7 @@
 
 // extern
 
-extern LRESULT FAR PASCAL _export main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam);
+extern LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam);
 extern int main_init(void);
 extern void main_exit(void);
 
@@ -697,7 +695,7 @@ int parse_cmd(char *s)
 
 // windows
 
-LRESULT FAR PASCAL _export main_wnd_proc_safe(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
+LRESULT CALLBACK main_wnd_proc_safe(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 {
         switch(msg) {
                 case WM_DESTROY:
@@ -739,35 +737,31 @@ int win_init(char *title, int width, int height)
         if (dd_windowed && editor) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,width+8,height+27,NULL,NULL,instance,NULL);
         else
 #endif                                                                                                                                // +6, +25
-        if (dd_windowed) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_DLGFRAME,CW_USEDEFAULT,CW_USEDEFAULT,width*dd_scale,height*dd_scale,NULL,NULL,instance,NULL);
-        else wnd=CreateWindowEx(WS_EX_TOPMOST,"MAINWNDMOAC",title,WS_POPUP,0,0,width,height,NULL,NULL,instance,NULL);
+        if (dd_windowed) {
+                RECT r={0,0,width*dd_scale,height*dd_scale};
+                int winw,winh,posx,posy;
+                DWORD style=WS_OVERLAPPEDWINDOW;
+
+                AdjustWindowRect(&r,style,FALSE);
+                winw=r.right-r.left;
+                winh=r.bottom-r.top;
+                posx=(GetSystemMetrics(SM_CXSCREEN)-winw)/2;
+                posy=(GetSystemMetrics(SM_CYSCREEN)-winh)/2;
+                if (posx<0) posx=0;
+                if (posy<0) posy=0;
+
+                wnd=CreateWindowEx(0,"MAINWNDMOAC",title,style,posx,posy,winw,winh,NULL,NULL,instance,NULL);
+        } else {
+                int sw=GetSystemMetrics(SM_CXSCREEN);
+                int sh=GetSystemMetrics(SM_CYSCREEN);
+                wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP,0,0,sw,sh,NULL,NULL,instance,NULL);
+        }
 
         mainwnd=wnd;
 
         SetFocus(wnd);
         ShowWindow(wnd,SW_SHOW);
         UpdateWindow(wnd);
-
-        if (dd_windowed) {
-                RECT r;
-                int x,y,winw,winh,posx,posy;
-                int targetw=width*dd_scale;
-                int targeth=height*dd_scale;
-
-                GetClientRect(wnd,&r);
-                x=r.right-r.left;
-                y=r.bottom-r.top;
-
-                winw=targetw+targetw-x;
-                winh=targeth+targeth-y;
-                posx=(GetSystemMetrics(SM_CXSCREEN)-winw)/2;
-                posy=(GetSystemMetrics(SM_CYSCREEN)-winh)/2;
-                if (posx<0) posx=0;
-                if (posy<0) posy=0;
-
-                SetWindowPos(wnd,HWND_TOP,posx,posy,winw,winh,0);
-
-        }
 
         return 0;
 }
@@ -949,14 +943,13 @@ int check_username(char *ptr)
 }
 
 
-#pragma argsused
-BOOL WINAPI start_dlg_proc(HWND wnd, UINT msg, WPARAM wparam, LPARAM lparam)
+INT_PTR CALLBACK start_dlg_proc(HWND wnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
         char buf[80];
 
         switch (msg) {
                 case WM_INITDIALOG:
-                        SetClassLong(wnd,GCL_HICON,(long)LoadIcon(instance,MAKEINTRESOURCE(1)));
+                        SetClassLongPtr(wnd,GCLP_HICON,(LONG_PTR)LoadIcon(instance,MAKEINTRESOURCE(1)));
                         sprintf(buf,"Astonia 3 v%d.%02d.%02d",(VERSION>>16)&255,(VERSION>>8)&255,(VERSION)&255);
                         SetWindowText(wnd,buf);
                         SetDlgItemText(wnd,IDC_USERNAME,username);
@@ -1401,7 +1394,6 @@ int check_file(struct file *f)
         
 }
 
-#pragma argsused
 int show_progress(HWND hwnd,int files,int bytes,int fdone,int bdone,char *cmd,char *file,int start)
 {
         char buf[80];
@@ -1637,7 +1629,6 @@ int updater(void)
 extern int gfx_main(char cmd, int nr);
 #endif
 
-#pragma argsused
 int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine, int nCmdShow)
 {
         HWND hwnd;
@@ -1819,7 +1810,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                 char buf[512];
                 dd_exit();
                 
-                sprintf(buf,"Can't Initialize DirectX\n%s\nPlease make sure you have DirectX and the latest drivers\nfor your graphics card installed.",DDERR);
+                sprintf(buf,"Can't Initialize SDL2 Renderer\n%s",DDERR);
                 MessageBox(mainwnd,buf,"Error",MB_APPLMODAL|MB_OK|MB_ICONSTOP);
 
                 win_exit();                
@@ -1858,6 +1849,9 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
         timeEndPeriod(1);
 
         main_exit();
+#ifdef DOSOUND
+        sound_exit();
+#endif
         dd_exit();
         win_exit();
 

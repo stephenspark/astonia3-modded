@@ -8,15 +8,12 @@
 #include <io.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <dirent.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <math.h>
-#pragma hdrstop
-
 #define ISCLIENT
-#include "../lib/zlib.h"
+#include <zlib.h>
 #include "main.h"
 #include "client.h"
 #include "sound.h"
