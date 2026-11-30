@@ -231,7 +231,7 @@ struct Pipelines {
 
 /// Interactive F12 tuning parameters (controlled by hotkeys & mouse sliders)
 pub struct RenderTuning {
-    pub bloom_intensity: f32,     // 0.0..1.0 (default 0.38)
+    pub bloom_intensity: f32,     // 0.0..1.0 (default 0.28)
     pub cas_sharpness: f32,       // 0.0..1.0 (default 0.48)
     pub light_strength: f32,      // 0.0..2.0 (default 1.0)
     pub night_tint: f32,          // 0.0..1.0 (default 0.65 -> rich moonlit indigo)
@@ -245,7 +245,7 @@ pub struct RenderTuning {
 impl Default for RenderTuning {
     fn default() -> Self {
         Self {
-            bloom_intensity: 0.38,
+            bloom_intensity: 0.28,
             cas_sharpness: 0.48,
             light_strength: 1.0,
             night_tint: 0.65,
@@ -3560,7 +3560,7 @@ impl WgpuRenderer {
                 },
             ],
             extra: [
-                (self.tuning.bloom_intensity * 2.2).clamp(0.0, 2.0),
+                (self.tuning.bloom_intensity * 1.4).clamp(0.0, 1.4),
                 if self.tuning.water_fx && crate::hd_shader_mode > 0 { 1.0 } else { 0.0 },
                 rt_gi_str,
                 (self.rt_frame_idx & 0xFFFF) as f32,
@@ -3657,7 +3657,7 @@ impl WgpuRenderer {
             bloom_intensity: bloom_int,
             cas_sharpness: cas_sharp,
             vignette_strength: vig,
-            bloom_threshold: 0.90,
+            bloom_threshold: 1.18,
         };
         let p_blur_h = PostParams {
             texel_size: [

@@ -163,7 +163,8 @@ fn fs_quad(in: QuadVertexOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    var rgb = col.rgb;
+    let src_rgb = col.rgb;
+    var rgb = src_rgb;
     let is_world = in.params.w > 0.5;
 
     if (is_world) {
@@ -196,9 +197,9 @@ fn fs_quad(in: QuadVertexOut) -> @location(0) vec4<f32> {
 
         // Pulsing lava glow (mode 5)
         if (scene.extra.y > 0.5 && mode == 5) {
-            let pulse = 0.88 + 0.24 * sin(t * 2.8 + in.clip_pos.x * 0.03 + in.clip_pos.y * 0.03);
+            let pulse = 0.90 + 0.20 * sin(t * 2.8 + in.clip_pos.x * 0.03 + in.clip_pos.y * 0.03);
             let hot = smoothstep(0.30, 0.85, rgb.r);
-            rgb = rgb * mix(1.0, pulse * 1.35, hot);
+            rgb = rgb * mix(1.0, pulse * 1.16, hot);
         }
 
         let frag_px = in.clip_pos.xy;
@@ -207,7 +208,8 @@ fn fs_quad(in: QuadVertexOut) -> @location(0) vec4<f32> {
         let rt_str = scene.extra.z;
         let rt_shadow_str = scene.rt_reproj.w;
 
-        // Dynamic colored 2D point lights with real-time Ray-Traced Shadows through walls!
+        // Dynamic colored 2D point lights with real-time Ray-Traced Shadows through walls
+        var direct_light = vec3<f32>(0.0);
         let light_str = scene.ambient_tint.w;
         if (light_str > 0.001 && scene.light_count > 0u && luma > 0.003) {
             var light_accum = vec3<f32>(0.0);
@@ -229,31 +231,41 @@ fn fs_quad(in: QuadVertexOut) -> @location(0) vec4<f32> {
                     light_accum = light_accum + l.color_pad.rgb * (smooth_atten * l.pos_radius.w);
                 }
             }
-            rgb = rgb * (vec3<f32>(1.0) + light_accum * light_str * 1.15)
-                + light_accum * (light_str * 0.065 * smoothstep(0.0, 0.08, luma));
+            // Soft shoulder prevents overlapping torches/spells from blowing out to blinding HDR values
+            let comp_direct = light_accum / (vec3<f32>(1.0) + light_accum * 0.45);
+            direct_light = comp_direct * (light_str * 1.05);
         }
 
         // Multi-Bounce Path-Traced Global Illumination + Ray-Traced Ambient Occlusion
+        var ao = 1.0;
+        var indirect_light = vec3<f32>(0.0);
         if (rt_str > 0.001 && luma > 0.003) {
             let gi_uv = clamp(frag_tile / grid_sz, vec2<f32>(0.005), vec2<f32>(0.995));
             let gi = textureSampleLevel(t_scene_rt_gi, s_scene_lin, gi_uv, 0.0);
             // Subtle RT-AO darkens wall bases & room corners naturally
-            let ao = mix(1.0, 0.76 + 0.24 * clamp(gi.a, 0.0, 1.0), scene.rt_reproj.z);
-            rgb = rgb * ao;
+            ao = mix(1.0, 0.76 + 0.24 * clamp(gi.a, 0.0, 1.0), scene.rt_reproj.z);
             // Colored multi-bounce indirect radiance spilling around walls & through doorways
-            let bounce = gi.rgb * rt_str;
-            rgb = rgb * (vec3<f32>(1.0) + bounce * 0.95)
-                + bounce * (0.075 * smoothstep(0.0, 0.08, luma));
+            let raw_bounce = gi.rgb * rt_str;
+            let comp_bounce = raw_bounce / (vec3<f32>(1.0) + raw_bounce * 0.55);
+            indirect_light = comp_bounce * 0.75;
         }
 
-        // Automatic HDR emissive lift on bright saturated spells, flames & glowing runes
+        // Combine direct + indirect light additively (not multiplicatively) to prevent quadratic blowouts
+        let total_light = direct_light + indirect_light;
+        let fill_mask = smoothstep(0.0, 0.08, luma);
+        rgb = rgb * ao * (vec3<f32>(1.0) + total_light)
+            + (direct_light * 0.05 + indirect_light * 0.055) * fill_mask;
+
+        // Selective HDR emissive lift on genuinely bright, saturated spells, flames & glowing runes
+        // Evaluated on unlit sprite albedo so torchlit floors & bright stone never self-glow into bloom
         if (in.params.x > 0.0) {
-            let max_c = max(rgb.r, max(rgb.g, rgb.b));
-            let min_c = min(rgb.r, min(rgb.g, rgb.b));
+            let max_c = max(src_rgb.r, max(src_rgb.g, src_rgb.b));
+            let min_c = min(src_rgb.r, min(src_rgb.g, src_rgb.b));
             let sat = (max_c - min_c) / max(max_c, 0.001);
-            let l2 = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let glow_mask = smoothstep(0.60, 0.95, max_c) * (0.40 + 0.60 * sat) * smoothstep(0.32, 0.82, l2);
-            rgb = rgb * (1.0 + glow_mask * in.params.x * scene.extra.x);
+            let l2 = dot(src_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let sat_gate = select(smoothstep(0.32, 0.75, sat), 0.45 + 0.55 * sat, in.params.x > 0.95);
+            let glow_mask = smoothstep(0.72, 0.98, max_c) * sat_gate * smoothstep(0.36, 0.80, l2);
+            rgb = rgb + src_rgb * (glow_mask * in.params.x * scene.extra.x * 0.48);
         }
     }
 
@@ -315,6 +327,7 @@ fn fs_rt_gi(in: FsOut) -> @location(0) vec4<f32> {
         var ray_rad = vec3<f32>(0.0);
         var ray_ao = 1.0;
         var prev_open_uv = in.uv;
+        var prev_cell = vec2<f32>(-1.0, -1.0);
 
         for (var s: i32 = 1; s <= max_steps; s = s + 1) {
             let dist = f32(s) * step_len;
@@ -323,19 +336,23 @@ fn fs_rt_gi(in: FsOut) -> @location(0) vec4<f32> {
             if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
                 break;
             }
+            let cell = floor(p);
             let cell_data = textureSampleLevel(t_rt_grid, s_rt_near, uv, 0.0);
             let falloff = 1.0 / (1.0 + dist * dist * 0.24);
 
-            // Direct emissive radiance (torches, fireballs, lightning, lava, crystals)
-            ray_rad = ray_rad + cell_data.rgb * (falloff * 0.42);
+            // Direct emissive radiance (avoid double-counting the same tile across sub-tile steps)
+            if (!all(cell == prev_cell)) {
+                ray_rad = ray_rad + cell_data.rgb * (falloff * 0.42);
+                prev_cell = cell;
+            }
 
-            let hit_wall = cell_data.a > 0.5 && !all(floor(p) == start_cell);
+            let hit_wall = cell_data.a > 0.5 && !all(cell == start_cell);
             if (hit_wall) {
                 // Multi-bounce indirect path tracing: sample previous frame's GI just before the wall!
                 let reproj_uv = prev_open_uv + rt_scene.rt_reproj.xy / grid_sz;
                 if (reproj_uv.x > 0.005 && reproj_uv.x < 0.995 && reproj_uv.y > 0.005 && reproj_uv.y < 0.995) {
                     let bounce_gi = textureSampleLevel(t_rt_prev, s_rt_lin, reproj_uv, 0.0).rgb;
-                    ray_rad = ray_rad + bounce_gi * (0.50 * falloff);
+                    ray_rad = ray_rad + bounce_gi * (0.45 * falloff);
                 }
                 if (dist < 2.6) {
                     ray_ao = clamp(dist / 2.6, 0.15, 1.0);
@@ -349,7 +366,8 @@ fn fs_rt_gi(in: FsOut) -> @location(0) vec4<f32> {
         ao_sum = ao_sum + ray_ao;
     }
 
-    let curr_gi = rad_sum / f32(ray_count);
+    let raw_gi = rad_sum / f32(ray_count);
+    let curr_gi = raw_gi / (vec3<f32>(1.0) + raw_gi * 0.45);
     let curr_ao = ao_sum / f32(ray_count);
 
     // Temporal accumulation with camera-tile reprojection for buttery-smooth noise-free GI
@@ -363,10 +381,10 @@ fn fs_rt_gi(in: FsOut) -> @location(0) vec4<f32> {
         let prev = textureSampleLevel(t_rt_prev, s_rt_lin, prev_uv, 0.0);
         let blended_rgb = mix(prev.rgb, curr_gi, 0.35);
         let blended_ao = mix(prev.a, curr_ao, 0.35);
-        return vec4<f32>(min(blended_rgb, vec3<f32>(3.0)), blended_ao);
+        return vec4<f32>(min(blended_rgb, vec3<f32>(1.8)), blended_ao);
     }
 
-    return vec4<f32>(min(curr_gi, vec3<f32>(3.0)), curr_ao);
+    return vec4<f32>(min(curr_gi, vec3<f32>(1.8)), curr_ao);
 }
 
 // ============================================================================
@@ -386,21 +404,28 @@ struct PostParams {
 @group(0) @binding(1) var s_linear: sampler;
 @group(0) @binding(2) var<uniform> params: PostParams;
 
+fn bloom_tap(c: vec3<f32>) -> vec3<f32> {
+    let brightness = max(c.r, max(c.g, c.b));
+    let thresh = max(params.bloom_threshold, 1.15);
+    let knee = 0.20;
+    let soft = clamp(brightness - thresh + knee, 0.0, 2.0 * knee);
+    let soft_contrib = (soft * soft) / (4.0 * knee + 0.0001);
+    let contrib = max(brightness - thresh, soft_contrib) / max(brightness, 0.0001);
+    let extracted = c * max(contrib, 0.0);
+    // Hue-preserving firefly/peak soft-cap so overlapping lights or lava never turn blinding white
+    let ext_max = max(extracted.r, max(extracted.g, extracted.b));
+    let capped_max = ext_max / (1.0 + ext_max * 0.85);
+    return extracted * (capped_max / max(ext_max, 0.0001));
+}
+
 @fragment
 fn fs_bloom_extract(in: FsOut) -> @location(0) vec4<f32> {
     let ts = params.texel_size * 0.5;
-    let c0 = textureSample(t_input0, s_linear, in.uv + vec2<f32>(-ts.x, -ts.y)).rgb;
-    let c1 = textureSample(t_input0, s_linear, in.uv + vec2<f32>( ts.x, -ts.y)).rgb;
-    let c2 = textureSample(t_input0, s_linear, in.uv + vec2<f32>(-ts.x,  ts.y)).rgb;
-    let c3 = textureSample(t_input0, s_linear, in.uv + vec2<f32>( ts.x,  ts.y)).rgb;
-    let col = (c0 + c1 + c2 + c3) * 0.25;
-
-    let brightness = max(col.r, max(col.g, col.b));
-    let knee = 0.25;
-    let soft = clamp(brightness - params.bloom_threshold + knee, 0.0, 2.0 * knee);
-    let soft_contrib = (soft * soft) / (4.0 * knee + 0.0001);
-    let contrib = max(brightness - params.bloom_threshold, soft_contrib) / max(brightness, 0.0001);
-    return vec4<f32>(col * max(contrib, 0.0), 1.0);
+    let c0 = bloom_tap(textureSample(t_input0, s_linear, in.uv + vec2<f32>(-ts.x, -ts.y)).rgb);
+    let c1 = bloom_tap(textureSample(t_input0, s_linear, in.uv + vec2<f32>( ts.x, -ts.y)).rgb);
+    let c2 = bloom_tap(textureSample(t_input0, s_linear, in.uv + vec2<f32>(-ts.x,  ts.y)).rgb);
+    let c3 = bloom_tap(textureSample(t_input0, s_linear, in.uv + vec2<f32>( ts.x,  ts.y)).rgb);
+    return vec4<f32>((c0 + c1 + c2 + c3) * 0.25, 1.0);
 }
 
 // ============================================================================
@@ -425,8 +450,10 @@ fn fs_bloom_blur(in: FsOut) -> @location(0) vec4<f32> {
 @group(0) @binding(3) var t_bloom: texture_2d<f32>;
 
 fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let over = max(x - vec3<f32>(0.85), vec3<f32>(0.0));
-    let compressed = vec3<f32>(0.85) + (over / (vec3<f32>(1.0) + over * 2.2)) * 0.45;
+    let knee = vec3<f32>(0.86);
+    let headroom = vec3<f32>(0.14);
+    let over = max(x - knee, vec3<f32>(0.0));
+    let compressed = knee + (over * headroom) / (headroom + over);
     return clamp(min(x, compressed), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
