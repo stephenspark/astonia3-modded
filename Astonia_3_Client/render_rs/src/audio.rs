@@ -178,6 +178,8 @@ struct ActiveVoice {
     step: f64,
     gain_l: f32,
     gain_r: f32,
+    lpf_state: f32,
+    lpf_alpha: f32,
 }
 
 impl Default for ActiveVoice {
@@ -190,7 +192,105 @@ impl Default for ActiveVoice {
             step: 1.0,
             gain_l: 0.0,
             gain_r: 0.0,
+            lpf_state: 0.0,
+            lpf_alpha: 1.0,
         }
+    }
+}
+
+const ACOUSTIC_GRID_DIM: usize = 73;
+
+struct AcousticGrid {
+    occ: Vec<u8>,
+    ready: bool,
+    enabled: bool,
+}
+
+impl Default for AcousticGrid {
+    fn default() -> Self {
+        Self {
+            occ: vec![0u8; ACOUSTIC_GRID_DIM * ACOUSTIC_GRID_DIM],
+            ready: false,
+            enabled: true,
+        }
+    }
+}
+
+static ACOUSTIC_GRID: OnceLock<Mutex<AcousticGrid>> = OnceLock::new();
+
+fn acoustic_cell() -> &'static Mutex<AcousticGrid> {
+    ACOUSTIC_GRID.get_or_init(|| Mutex::new(AcousticGrid::default()))
+}
+
+pub fn update_rt_occlusion_grid(rgba: &[u8], enabled: bool) {
+    let n = ACOUSTIC_GRID_DIM * ACOUSTIC_GRID_DIM;
+    if rgba.len() < n * 4 {
+        return;
+    }
+    if let Ok(mut g) = acoustic_cell().try_lock() {
+        for i in 0..n {
+            g.occ[i] = rgba[i * 4 + 3];
+        }
+        g.ready = true;
+        g.enabled = enabled;
+    }
+}
+
+/// Ray-trace acoustic wall occlusion through the live 73x73 tile-space occluder grid.
+/// Returns (direct_gain_mult, lowpass_alpha).
+fn trace_acoustic_occlusion(vol: i32, pan: i32) -> (f32, f32) {
+    // Player's own immediate actions (vol >= -180) are never wall-occluded
+    if vol >= -180 {
+        return (1.0, 1.0);
+    }
+    let Ok(g) = acoustic_cell().try_lock() else {
+        return (1.0, 1.0);
+    };
+    if !g.ready || !g.enabled {
+        return (1.0, 1.0);
+    }
+
+    // Estimate tile distance & horizontal direction from Astonia's dB attenuation & stereo pan
+    let dist_tiles = ((-vol as f32) / 170.0).clamp(2.0, 16.0);
+    let pan_x = (pan as f32 / 2600.0).clamp(-1.0, 1.0);
+    // In Astonia isometric space, screen +X maps to tile (+1, -1) and screen +Y to tile (+1, +1)
+    let dir_y_iso = (1.0 - pan_x * pan_x).max(0.0).sqrt();
+
+    let center = 36.5f32;
+    let dirs = [
+        (pan_x + dir_y_iso, -pan_x + dir_y_iso),
+        (pan_x - dir_y_iso, -pan_x - dir_y_iso),
+    ];
+
+    let mut min_walls = 100u32;
+    for (raw_dx, raw_dy) in dirs {
+        let len = (raw_dx * raw_dx + raw_dy * raw_dy).sqrt().max(0.001);
+        let dx = raw_dx / len;
+        let dy = raw_dy / len;
+        let steps = (dist_tiles as i32).clamp(2, 16);
+        let mut wall_hits = 0u32;
+        for s in 1..steps {
+            let x = (center + dx * s as f32) as i32;
+            let y = (center + dy * s as f32) as i32;
+            if x >= 0 && x < ACOUSTIC_GRID_DIM as i32 && y >= 0 && y < ACOUSTIC_GRID_DIM as i32 {
+                if g.occ[y as usize * ACOUSTIC_GRID_DIM + x as usize] > 128 {
+                    wall_hits += 1;
+                }
+            }
+        }
+        if wall_hits < min_walls {
+            min_walls = wall_hits;
+        }
+    }
+
+    if min_walls == 0 {
+        (1.0, 1.0)
+    } else {
+        // Each wall tile smoothly muffles high frequencies (low-pass filter) and softens direct gain
+        let occ = (min_walls as f32 / 3.5).clamp(0.0, 1.0);
+        let gain_mult = 1.0 - occ * 0.42;
+        let lpf_alpha = 1.0 - occ * 0.80; // 1.0 (open air) -> 0.20 (muffled behind stone wall)
+        (gain_mult, lpf_alpha)
     }
 }
 
@@ -609,7 +709,11 @@ impl MixerState {
                         0.0
                     };
                     let frac = (v.pos - idx as f64) as f32;
-                    let s = s0 + (s1 - s0) * frac;
+                    let mut s = s0 + (s1 - s0) * frac;
+                    if v.lpf_alpha < 0.99 {
+                        v.lpf_state += v.lpf_alpha * (s - v.lpf_state);
+                        s = v.lpf_state;
+                    }
 
                     sfx_l += s * v.gain_l * sfx_master;
                     sfx_r += s * v.gain_r * sfx_master;
@@ -1007,6 +1111,10 @@ pub extern "C" fn play_pak_sound(nr: i32, vol: i32, p: i32) {
         gain_l *= 10.0f32.powf((-p) as f32 / 2000.0);
     }
 
+    let (occ_gain, occ_lpf) = trace_acoustic_occlusion(vol, p);
+    gain_l *= occ_gain;
+    gain_r *= occ_gain;
+
     if let Ok(mut m) = eng.mixer.lock() {
         for v in &mut m.voices {
             if !v.active {
@@ -1016,6 +1124,8 @@ pub extern "C" fn play_pak_sound(nr: i32, vol: i32, p: i32) {
                 v.step = freq as f64 / eng.mix_freq as f64;
                 v.gain_l = gain_l;
                 v.gain_r = gain_r;
+                v.lpf_state = 0.0;
+                v.lpf_alpha = occ_lpf;
                 v.active = true;
                 break;
             }

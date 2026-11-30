@@ -190,11 +190,99 @@ static void dd_update_dst_rect(int cw, int ch)
         sdl_dst_rect.y=(ch-dh)/2;
 }
 
+extern void gui_update_top_layout(void);
+
+static void dd_apply_viewport(int cw, int ch)
+{
+        static int ddbs_cap = 0;
+        int new_w = 800, new_h = 600;
+
+        if (hd_widescreen != 0 && cw > 0 && ch > 0) {
+		/* Dynamic Native: fill exact window aspect ratio strictly inside server's DIST=36 tile rect (1440x720)
+		 * Using 1360x670 cap leaves 1+ tile margin on every edge so zero black void ever appears, even on 21:9! */
+		float sc = hd_view_scale;
+		double min_h = hd_modern_hud ? 540.0 : 600.0;
+		double max_w = 1360.0;
+		double max_h = 670.0;
+		double fw, fh;
+		if (sc < 1.0f) sc = 1.0f;
+		if (sc > 2.5f) sc = 2.5f;
+
+		fw = (double)cw / (double)sc;
+		fh = (double)ch / (double)sc;
+
+		if (fw < 800.0) {
+			double k = 800.0 / fw;
+			fw *= k;
+			fh *= k;
+		}
+		if (fh < min_h) {
+			double k = min_h / fh;
+			fw *= k;
+			fh *= k;
+		}
+		if (fw > max_w) {
+			double k = max_w / fw;
+			fw *= k;
+			fh *= k;
+		}
+		if (fh > max_h) {
+			double k = max_h / fh;
+			fw *= k;
+			fh *= k;
+		}
+
+		new_w = ((int)(fw + 0.5)) & ~1;
+		new_h = ((int)(fh + 0.5)) & ~1;
+		if (new_w < 800) new_w = 800;
+		if (new_h < (int)min_h) new_h = (int)min_h;
+		if (new_w > (int)max_w) new_w = (int)max_w;
+		if (new_h > (int)max_h) new_h = (int)max_h;
+	} else {
+                /* Classic 4:3 */
+                new_w = 800;
+                new_h = 600;
+        }
+
+        if (new_w != XRES || new_h != YRES) {
+                XRES = new_w;
+                YRES = new_h;
+                xres = XRES;
+                yres = YRES;
+                if (ddbs) {
+                        int need = XRES * YRES;
+                        if (ddbs_cap == 0) ddbs_cap = ddbs->w * ddbs->h;
+                        if (need > ddbs_cap) {
+                                ddbs->pixels = (unsigned short *)xrealloc(ddbs->pixels, need * (int)sizeof(unsigned short), MEM_GLOB);
+                                ddbs_cap = need;
+                        }
+                        ddbs->w = XRES;
+                        ddbs->h = YRES;
+                }
+        }
+
+	hd_widescreen_dx = XRES - 800;
+	hd_widescreen_dy = YRES - 600;
+	x_offset = hd_widescreen_dx / 2;
+	/* In Modern HUD, center player (scry=270) vertically in the viewport so tiles fill 100% top-to-bottom! */
+	y_offset = hd_modern_hud ? ((YRES / 2) - 270) : hd_widescreen_dy;
+
+        clippos = 0;
+        clipsx = -x_offset;
+        clipsy = -y_offset;
+        clipex = XRES - x_offset;
+        clipey = YRES - y_offset;
+        gui_update_top_layout();
+}
+
 static int dd_resize_gpu(int cw, int ch)
 {
         if (!mainwnd || XRES<=0 || YRES<=0) return -1;
         if (cw<=0 || ch<=0) return 0;
 
+        if (hd_widescreen != 0) {
+		dd_apply_viewport(cw, ch);
+	}
         dd_update_dst_rect(cw,ch);
         sdl_win_w=cw;
         sdl_win_h=ch;
@@ -276,13 +364,26 @@ void dd_toggle_fullscreen(void)
                         SetWindowPos(mainwnd,NULL,0,0,0,0,
                                 SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
                 } else {
-                        RECT rc={0,0,XRES*dd_scale,YRES*dd_scale};
-                        AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,FALSE);
-                        SetWindowPos(mainwnd,HWND_TOP,
-                                (GetSystemMetrics(SM_CXSCREEN)-(rc.right-rc.left))/2,
-                                (GetSystemMetrics(SM_CYSCREEN)-(rc.bottom-rc.top))/2,
-                                rc.right-rc.left,rc.bottom-rc.top,
-                                SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
+			RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+			int ww, wh, px, py;
+			SystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
+			if (hd_widescreen != 0) {
+				int waw = wa.right - wa.left;
+				int wah = wa.bottom - wa.top;
+				ww = (waw * 4) / 5;
+				wh = (wah * 4) / 5;
+				if (ww < 1066) ww = waw < 1066 ? waw : 1066;
+				if (wh < 640) wh = wah < 640 ? wah : 640;
+			} else {
+				RECT rc = {0, 0, 800 * dd_scale, 600 * dd_scale};
+				AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
+				ww = rc.right - rc.left;
+				wh = rc.bottom - rc.top;
+			}
+			px = wa.left + ((wa.right - wa.left) - ww) / 2;
+			py = wa.top + ((wa.bottom - wa.top) - wh) / 2;
+			SetWindowPos(mainwnd, HWND_TOP, px, py, ww, wh,
+				SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
                 }
                 sdl_fullscreen=0;
                 dd_windowed=1;
@@ -292,39 +393,35 @@ void dd_toggle_fullscreen(void)
 void dd_toggle_widescreen(void)
 {
         RECT cr;
-        int cw, ch;
+        int cw = 0, ch = 0;
+        char toast[96];
 
-        hd_widescreen = !hd_widescreen;
-        if (hd_widescreen) {
-                XRES = 1066; /* True 16:9 at 600p logical height */
-                YRES = 600;
-                hd_widescreen_dx = XRES - 800;
-                x_offset = hd_widescreen_dx / 2;
-                y_offset = 0;
-        } else {
-                XRES = 800;
-                YRES = 600;
-                hd_widescreen_dx = 0;
-                x_offset = 0;
-                y_offset = 0;
+        /* Cycle: Dynamic Native (1) -> 21:9 Ultrawide (2) -> 16:9 Widescreen (3) -> 4:3 Classic (0) */
+        if (hd_widescreen == 1) hd_widescreen = 2;
+        else if (hd_widescreen == 2) hd_widescreen = 3;
+        else if (hd_widescreen == 3) hd_widescreen = 0;
+        else hd_widescreen = 1;
+
+        if (mainwnd) {
+                GetClientRect(mainwnd, &cr);
+                cw = cr.right - cr.left;
+                ch = cr.bottom - cr.top;
         }
-        xres = XRES;
-        yres = YRES;
-        clippos = 0;
-        clipsx = -x_offset;
-        clipsy = -y_offset;
-        clipex = XRES - x_offset;
-        clipey = YRES - y_offset;
+        dd_apply_viewport(cw, ch);
 
-        if (mainwnd && !sdl_fullscreen) {
+        if (mainwnd && !sdl_fullscreen && hd_widescreen != 1) {
                 RECT rc = { 0, 0, XRES * dd_scale, YRES * dd_scale };
                 DWORD style = (DWORD)GetWindowLong(mainwnd, GWL_STYLE);
                 int winw, winh, posx, posy;
+                int monw = GetSystemMetrics(SM_CXSCREEN);
+                int monh = GetSystemMetrics(SM_CYSCREEN);
                 AdjustWindowRect(&rc, style, FALSE);
                 winw = rc.right - rc.left;
                 winh = rc.bottom - rc.top;
-                posx = (GetSystemMetrics(SM_CXSCREEN) - winw) / 2;
-                posy = (GetSystemMetrics(SM_CYSCREEN) - winh) / 2;
+                if (winw > monw - 20) winw = monw - 20;
+                if (winh > monh - 60) winh = monh - 60;
+                posx = (monw - winw) / 2;
+                posy = (monh - winh) / 2;
                 if (posx < 0) posx = 0;
                 if (posy < 0) posy = 0;
                 SetWindowPos(mainwnd, NULL, posx, posy, winw, winh, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -335,10 +432,18 @@ void dd_toggle_widescreen(void)
                 cw = cr.right - cr.left;
                 ch = cr.bottom - cr.top;
                 if (cw > 0 && ch > 0) {
+                        if (hd_widescreen == 1) dd_apply_viewport(cw, ch);
                         dd_update_dst_rect(cw, ch);
                         hd_set_viewport(sdl_dst_rect.x, sdl_dst_rect.y, sdl_dst_rect.w, sdl_dst_rect.h, XRES, YRES);
                 }
         }
+
+        snprintf(toast, sizeof(toast), "View: %s (%dx%d)",
+                hd_widescreen == 1 ? "Dynamic Native" :
+                hd_widescreen == 2 ? "21:9 Ultrawide" :
+                hd_widescreen == 3 ? "16:9 Widescreen" : "4:3 Classic",
+                XRES, YRES);
+        hd_spawn_popup(toast, 130, 235, 255, XRES / 2 - 75, 58);
 }
 
 void dd_get_client_info(struct client_info *ci)
@@ -386,8 +491,6 @@ int dd_init(int width, int height)
         dd_vidmeminuse=0;
         sdl_fullscreen=(!dd_windowed) ? 1 : 0;
 
-        note("Rust wgpu renderer starting %s (%dx%d logical)",dd_windowed?"WINDOWED":"BORDERLESS FULLSCREEN",XRES,YRES);
-
         ddbs=(DD_SURFACE *)xcalloc(sizeof(DD_SURFACE),MEM_GLOB);
         if (!ddbs) return dd_error("alloc ddbs",-1);
         ddbs->w=XRES;
@@ -403,7 +506,9 @@ int dd_init(int width, int height)
 
         if (dd_init_cache()==-1) return -1;
 
-        dd_update_dst_rect(cw,ch);
+	dd_apply_viewport(cw,ch);
+	dd_update_dst_rect(cw,ch);
+	note("Rust wgpu renderer starting %s (%dx%d logical, %dx%d window)",dd_windowed?"WINDOWED":"BORDERLESS FULLSCREEN",XRES,YRES,cw,ch);
         sdl_win_w=cw;
         sdl_win_h=ch;
         {
@@ -491,6 +596,12 @@ void dd_flip(void)
         if (cw<=0 || ch<=0) return;
 
         if (!gpu_ready) return;
+        if (hd_viewport_dirty) {
+                hd_viewport_dirty = 0;
+                dd_apply_viewport(cw, ch);
+                dd_update_dst_rect(cw, ch);
+                hd_set_viewport(sdl_dst_rect.x, sdl_dst_rect.y, sdl_dst_rect.w, sdl_dst_rect.h, XRES, YRES);
+        }
         if (cw!=sdl_win_w || ch!=sdl_win_h) {
                 if (dd_resize_gpu(cw,ch)!=0) return;
         }
@@ -2115,6 +2226,10 @@ void dd_line2(int fx,int fy,int tx,int ty,unsigned short col,unsigned short *ptr
 void dd_display_strike(int fx,int fy,int tx,int ty)
 {
         int mx,my;
+        if (hd_shader_mode > 0) {
+                hd_draw_lightning((float)fx, (float)fy, (float)tx, (float)ty, x_offset, y_offset, clipsx, clipsy, clipex, clipey);
+                return;
+        }
 	int dx,dy,d,l;
 	unsigned short col;
 
@@ -2147,6 +2262,15 @@ void dd_draw_curve(int cx,int cy,int nr,int size,unsigned short col)
 {
 	unsigned short *ptr;
 	int n,x,y;
+	if (hd_shader_mode > 0) {
+		if (nr == 0) {
+			float r = (float)((col >> 10) & 31) / 31.0f;
+			float g = (float)((col >> 5) & 31) / 31.0f;
+			float b = (float)(col & 31) / 31.0f;
+			hd_draw_magic_ring((float)cx, (float)cy, (float)size, r, g, b, 0.88f, x_offset, y_offset, clipsx, clipsy, clipex, clipey);
+		}
+		return;
+	}
 
 	col=rgb2scr[col];
 
@@ -2632,6 +2756,42 @@ void dd_display_text(void)
                         x+=dd_drawtext_char(x,y,text[pos].c,palette[text[pos].color]);			
 		}				
 	}	
+}
+
+void dd_sync_modern_chat(void)
+{
+	int n, m, rn, pos, out_len;
+	char buf[256];
+	unsigned short col565;
+	unsigned char r, g, b;
+
+	hd_hud_chat_clear();
+	if (!text) return;
+
+	for (n = textdisplayline; n < textdisplayline + 14; n++) {
+		rn = n % MAXTEXTLINES;
+		pos = rn * MAXTEXTLETTERS;
+		out_len = 0;
+		col565 = palette[0];
+
+		for (m = 0; m < MAXTEXTLETTERS && out_len < (int)sizeof(buf) - 1; m++, pos++) {
+			unsigned char ch = (unsigned char)text[pos].c;
+			if (ch == 0) break;
+			if (out_len == 0) col565 = palette[text[pos].color];
+			if (ch < 32) {
+				if (out_len > 0 && buf[out_len - 1] != ' ') buf[out_len++] = ' ';
+				continue;
+			}
+			buf[out_len++] = (char)ch;
+		}
+		buf[out_len] = 0;
+		if (out_len > 0) {
+			r = (unsigned char)(((col565 >> 11) & 31) * 255 / 31);
+			g = (unsigned char)(((col565 >> 5) & 63) * 255 / 63);
+			b = (unsigned char)((col565 & 31) * 255 / 31);
+			hd_hud_chat_line(buf, r, g, b);
+		}
+	}
 }
 
 void dd_add_text(char *ptr)

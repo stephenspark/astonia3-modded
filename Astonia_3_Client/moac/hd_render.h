@@ -4,15 +4,23 @@
 /* Global remaster runtime toggles (owned by Rust crate astonia_render, hot-toggleable in-game!) */
 extern int hd_sprites_enabled;   /* F10: HD gfx_hd/ PNG overrides + real-time 2x edge-aware upscaler */
 extern int hd_fonts_enabled;     /* F8:  Classic bitmap GPU font (default 0) vs TrueType GDI atlas (1) */
-extern int hd_widescreen;        /* F9:  True 16:9 widescreen viewport vs classic 4:3 */
+extern int hd_widescreen;        /* F9:  1=Dynamic Native (adapts to any window/monitor), 0=Classic 4:3 (800x600) */
 extern int hd_interp_enabled;    /* F6:  Smooth 60-120 FPS sub-tick interpolation */
 extern int hd_show_fps;          /* F7:  Live FPS, GPU backend & zoom telemetry corner pill */
 extern int hd_show_overlay;      /* F12: In-game interactive Remaster & Shader Settings panel */
 extern float hd_subtick_alpha;   /* 0.0..1.0 fractional progress between 24Hz server ticks */
-extern int hd_widescreen_dx;     /* Extra horizontal logical pixels in widescreen mode (0 in 4:3) */
+extern int hd_widescreen_dx;     /* Extra horizontal logical pixels beyond 800 (0 in 4:3) */
+extern int hd_widescreen_dy;     /* Extra vertical logical pixels beyond 600 (0 in fixed 600p) */
+extern float hd_view_scale;      /* Dynamic Native scale (1.0=native pixels, up to 2.0=larger HUD) */
+extern int hd_viewport_dirty;    /* Set to 1 by F12 when viewport mode or scale changes */
 extern int hd_shader_mode;       /* F5:  2=Full (Bloom+CAS+Vig+Lights), 1=CAS Only, 0=Raw */
 extern float hd_zoom;            /* World camera zoom (0.75..2.0, Ctrl+Wheel / Ctrl+0) */
 extern int hd_underwater_flag;   /* 1 while drawing an underwater tile for caustic shader */
+extern int hd_modern_hud;        /* Ctrl+H: 1=Native frosted-glass ARPG HUD, 0=Classic 800x600 slabs */
+extern int hd_action_keys;       /* F12: 1=Bare E/I/K/Space action keys (Enter opens chat), 0=Classic chat */
+extern int hd_highlight_all;     /* 1 while Alt is held to highlight all nearby loot/doors/NPCs/mobs */
+extern int hd_drawer_mode;       /* Modern HUD drawer: 0=Closed, 1=Bag/Gear, 2=Skills */
+extern int hd_chat_focused;      /* 1 when chat input is focused in Action Keys mode */
 
 /* Lifecycle (attaches wgpu DX12/Vulkan directly to Win32 HWND — zero SDL2!) */
 int  hd_init(void *hwnd, int width, int height, int max_sc);
@@ -24,14 +32,49 @@ void hd_invalidate_all_sprites(void);
 
 /* Frame, world-pass, dynamic lights, shadows, particles & interactive UI */
 void hd_set_viewport(int x, int y, int w, int h, int log_w, int log_h);
-void hd_begin_world_pass(int x_offset);
+void hd_begin_world_pass(int x_offset, int y_offset);
 void hd_end_world_pass(void);
 void hd_set_cam_subpixel(float fx, float fy);
 void hd_set_cam_world_pos(float wx, float wy);
 void hd_update_rt_grid(const unsigned char *rgba, int w, int h,
                        float map_ox, float map_oy, int origin_x, int origin_y);
 void hd_set_environment(int indoor, int hour);
+void hd_set_player_status(float hp_pct, float mana_pct, float shield_pct, int frozen);
+void hd_set_sprite_highlight(int kind);
+void hd_trigger_shake(float intensity);
+void hd_add_distortion(float scrx, float scry, int x_offset, float radius, float strength, int kind);
+void hd_draw_lightning(float fx, float fy, float tx, float ty,
+                       int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
+void hd_draw_magic_ring(float cx, float cy, float radius, float r, float g, float b, float alpha,
+                        int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
+int  hd_draw_unit_bar(float scrx, float scry, float hp_pct, float shield_pct, float mana_pct, float cast_pct,
+                      int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
+void hd_minimap_clear(void);
+void hd_minimap_dot(int gx, int gy, int kind);
+void hd_toggle_minimap(void);
+void hd_toggle_photo_mode(void);
 void hd_record_rpg_gain(int exp_delta, int gold_delta);
+void hd_draw_world_label(float scrx, float scry, const char *text, int kind, int x_offset, int y_offset);
+void hd_set_target_frame(int active, const char *name, int level, float hp_pct, float shield_pct, int kind, int locked);
+void hd_update_hud_state(
+	int hp, int max_hp,
+	int mana, int max_mana,
+	int shield, int max_shield,
+	int endurance, int max_endurance,
+	int rage, int level, float exp_pct,
+	const char *rank_name, int gold, int mirror,
+	const char *clock_text, int pspeed,
+	float bless_pct, int bless_sec,
+	float freeze_pct, int freeze_sec,
+	float potion_pct, int potion_sec,
+	int con_cnt, const char *con_name,
+	const char *cmdline,
+	int fk0, int fk1, int fk2, int fk3
+);
+void hd_hud_chat_clear(void);
+void hd_hud_chat_line(const char *line, unsigned char r, unsigned char g, unsigned char b);
+int  hd_hud_poll_action(void);
+void hd_draw_frosted_panel(int sx, int sy, int ex, int ey, const char *title, int x_offset, int y_offset);
 void hd_add_light(float scrx, float scry, int x_offset, float radius,
                   float r, float g, float b, float intensity, float flicker);
 void hd_spawn_particles(float scrx, float scry, int x_offset,
@@ -39,6 +82,7 @@ void hd_spawn_particles(float scrx, float scry, int x_offset,
 void hd_draw_shadow(float scrx, float scry, float rx, float ry, float alpha,
                     int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
 int  hd_mouse_event(int lx, int ly, int event); /* 0=move, 1=lbtn_down, 2=lbtn_up */
+int  hd_overlay_captures_mouse(int lx, int ly);
 void hd_adjust_zoom(float delta);
 void hd_reset_zoom(void);
 void hd_unproject_world(int mx, int my, int *out_x, int *out_y);

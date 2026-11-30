@@ -1,5 +1,6 @@
 //! C FFI entrypoints for Astonia 3's Rust wgpu renderer and cpal audio engine.
 
+mod atlas;
 mod audio;
 mod font;
 mod login;
@@ -20,7 +21,7 @@ pub static mut hd_sprites_enabled: i32 = 1;
 #[no_mangle]
 pub static mut hd_fonts_enabled: i32 = 0; // Classic bitmap font by default (F8 toggles TrueType)
 #[no_mangle]
-pub static mut hd_widescreen: i32 = 1; // True 16:9 widescreen by default (F9 toggles 4:3)
+pub static mut hd_widescreen: i32 = 1; // 1=Dynamic Native (adapts to any window/monitor), 0=Classic 4:3 (800x600)
 #[no_mangle]
 pub static mut hd_interp_enabled: i32 = 1;
 #[no_mangle]
@@ -32,11 +33,27 @@ pub static mut hd_subtick_alpha: f32 = 0.0;
 #[no_mangle]
 pub static mut hd_widescreen_dx: i32 = 0;
 #[no_mangle]
+pub static mut hd_widescreen_dy: i32 = 0;
+#[no_mangle]
+pub static mut hd_view_scale: f32 = 1.0; // Dynamic Native UI/world scale (1.0=crisp native, up to 2.0=larger HUD)
+#[no_mangle]
+pub static mut hd_viewport_dirty: i32 = 0;
+#[no_mangle]
 pub static mut hd_shader_mode: i32 = 2; // 2=Full (Bloom+CAS+Vig+Lights), 1=CAS only, 0=Raw
 #[no_mangle]
 pub static mut hd_zoom: f32 = 1.0;
 #[no_mangle]
 pub static mut hd_underwater_flag: i32 = 0;
+#[no_mangle]
+pub static mut hd_modern_hud: i32 = 1; // Ctrl+H: Native-res frosted-glass ARPG HUD (1=Modern, 0=Classic)
+#[no_mangle]
+pub static mut hd_action_keys: i32 = 0; // F12: 1=Bare E/I/K/Space action keys (Enter opens chat), 0=Classic chat
+#[no_mangle]
+pub static mut hd_highlight_all: i32 = 0; // 1 while Alt is held
+#[no_mangle]
+pub static mut hd_drawer_mode: i32 = 0; // 0=Closed, 1=Inventory+Gear, 2=Skills
+#[no_mangle]
+pub static mut hd_chat_focused: i32 = 0; // 1 when chat typing is active in Action Keys mode
 
 static RENDERER: OnceLock<Mutex<Option<WgpuRenderer>>> = OnceLock::new();
 static LOGIN: OnceLock<Mutex<LoginState>> = OnceLock::new();
@@ -68,6 +85,11 @@ unsafe fn read_cstr_lossy(ptr: *const c_char) -> String {
 
 #[no_mangle]
 pub extern "C" fn hd_init(hwnd: *mut c_void, width: i32, height: i32, max_sc: i32) -> i32 {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("RUST PANIC: {}\n", info);
+        eprintln!("{}", msg);
+        let _ = std::fs::write("moac_crash.log", msg);
+    }));
     if hwnd.is_null() {
         return -1;
     }
@@ -153,10 +175,10 @@ pub extern "C" fn hd_set_viewport(x: i32, y: i32, w: i32, h: i32, log_w: i32, lo
 }
 
 #[no_mangle]
-pub extern "C" fn hd_begin_world_pass(x_offset: i32) {
+pub extern "C" fn hd_begin_world_pass(x_offset: i32, y_offset: i32) {
     if let Ok(mut guard) = ren_cell().lock() {
         if let Some(r) = guard.as_mut() {
-            r.begin_world_pass(x_offset);
+            r.begin_world_pass(x_offset, y_offset);
         }
     }
 }
@@ -220,10 +242,302 @@ pub extern "C" fn hd_set_environment(indoor: i32, hour: i32) {
 }
 
 #[no_mangle]
+pub extern "C" fn hd_set_player_status(hp_pct: f32, mana_pct: f32, shield_pct: f32, frozen: i32) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.set_player_status(hp_pct, mana_pct, shield_pct, frozen != 0);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_set_sprite_highlight(kind: i32) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.set_sprite_highlight(kind);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_trigger_shake(intensity: f32) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.trigger_shake(intensity);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_add_distortion(
+    scrx: f32,
+    scry: f32,
+    x_offset: i32,
+    radius: f32,
+    strength: f32,
+    kind: i32,
+) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.add_distortion(scrx, scry, x_offset, radius, strength, kind);
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_draw_lightning(
+    fx: f32,
+    fy: f32,
+    tx: f32,
+    ty: f32,
+    x_offset: i32,
+    y_offset: i32,
+    clipsx: i32,
+    clipsy: i32,
+    clipex: i32,
+    clipey: i32,
+) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.draw_lightning(fx, fy, tx, ty, x_offset, y_offset, clipsx, clipsy, clipex, clipey);
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_draw_magic_ring(
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    red: f32,
+    green: f32,
+    blue: f32,
+    alpha: f32,
+    x_offset: i32,
+    y_offset: i32,
+    clipsx: i32,
+    clipsy: i32,
+    clipex: i32,
+    clipey: i32,
+) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.draw_magic_ring(
+                cx, cy, radius, red, green, blue, alpha, x_offset, y_offset, clipsx, clipsy,
+                clipex, clipey,
+            );
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_draw_unit_bar(
+    scrx: f32,
+    scry: f32,
+    hp_pct: f32,
+    shield_pct: f32,
+    mana_pct: f32,
+    cast_pct: f32,
+    x_offset: i32,
+    y_offset: i32,
+    clipsx: i32,
+    clipsy: i32,
+    clipex: i32,
+    clipey: i32,
+) -> i32 {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            return if r.draw_unit_bar(
+                scrx, scry, hp_pct, shield_pct, mana_pct, cast_pct, x_offset, y_offset, clipsx,
+                clipsy, clipex, clipey,
+            ) {
+                1
+            } else {
+                0
+            };
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn hd_minimap_clear() {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.clear_minimap_dots();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_minimap_dot(gx: i32, gy: i32, kind: i32) {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.add_minimap_dot(gx, gy, kind.clamp(0, 4) as u8);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_toggle_minimap() {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.toggle_minimap();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_toggle_photo_mode() {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.toggle_photo_mode();
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn hd_record_rpg_gain(exp_delta: i32, gold_delta: i32) {
     if let Ok(mut guard) = ren_cell().lock() {
         if let Some(r) = guard.as_mut() {
             r.record_rpg_gain(exp_delta, gold_delta);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_draw_world_label(
+    scrx: f32,
+    scry: f32,
+    text: *const c_char,
+    kind: i32,
+    x_offset: i32,
+    y_offset: i32,
+) {
+    let s = unsafe { read_cstr_lossy(text) };
+    if s.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.push_world_label(scrx, scry, s, kind, x_offset, y_offset);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_set_target_frame(
+    active: i32,
+    name: *const c_char,
+    level: i32,
+    hp_pct: f32,
+    shield_pct: f32,
+    kind: i32,
+    locked: i32,
+) {
+    let n = unsafe { read_cstr_lossy(name) };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.set_target_frame(active != 0, n, level, hp_pct, shield_pct, kind, locked != 0);
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_update_hud_state(
+    hp: i32,
+    max_hp: i32,
+    mana: i32,
+    max_mana: i32,
+    shield: i32,
+    max_shield: i32,
+    endurance: i32,
+    max_endurance: i32,
+    rage: i32,
+    level: i32,
+    exp_pct: f32,
+    rank_name: *const c_char,
+    gold: i32,
+    mirror: i32,
+    clock_text: *const c_char,
+    pspeed: i32,
+    bless_pct: f32,
+    bless_sec: i32,
+    freeze_pct: f32,
+    freeze_sec: i32,
+    potion_pct: f32,
+    potion_sec: i32,
+    con_cnt: i32,
+    con_name: *const c_char,
+    cmdline: *const c_char,
+    fk0: i32,
+    fk1: i32,
+    fk2: i32,
+    fk3: i32,
+) {
+    let rank_s = unsafe { read_cstr_lossy(rank_name) };
+    let clk_s = unsafe { read_cstr_lossy(clock_text) };
+    let con_s = unsafe { read_cstr_lossy(con_name) };
+    let cmd_s = unsafe { read_cstr_lossy(cmdline) };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.update_hud_state(
+                hp, max_hp, mana, max_mana, shield, max_shield, endurance, max_endurance,
+                rage, level, exp_pct, rank_s, gold, mirror, clk_s, pspeed,
+                bless_pct, bless_sec, freeze_pct, freeze_sec, potion_pct, potion_sec,
+                con_cnt, con_s, cmd_s, [fk0, fk1, fk2, fk3],
+            );
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_hud_chat_clear() {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.hud_chat_clear();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_hud_chat_line(line: *const c_char, r_col: u8, g_col: u8, b_col: u8) {
+    let s = unsafe { read_cstr_lossy(line) };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.hud_chat_push(s, [r_col as f32 / 255.0, g_col as f32 / 255.0, b_col as f32 / 255.0, 1.0]);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_hud_poll_action() -> i32 {
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            return r.hud_poll_action();
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn hd_draw_frosted_panel(
+    sx: i32,
+    sy: i32,
+    ex: i32,
+    ey: i32,
+    title: *const c_char,
+    x_offset: i32,
+    y_offset: i32,
+) {
+    let t = unsafe { read_cstr_lossy(title) };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            r.draw_frosted_panel_hud(sx, sy, ex, ey, &t, x_offset, y_offset);
         }
     }
 }
@@ -301,6 +615,16 @@ pub extern "C" fn hd_mouse_event(lx: i32, ly: i32, event: i32) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn hd_overlay_captures_mouse(lx: i32, ly: i32) -> i32 {
+    if let Ok(guard) = ren_cell().lock() {
+        if let Some(ren) = guard.as_ref() {
+            return if ren.overlay_captures_mouse(lx as f32, ly as f32) { 1 } else { 0 };
+        }
+    }
+    0
+}
+
+#[no_mangle]
 pub extern "C" fn hd_adjust_zoom(delta: f32) {
     unsafe {
         hd_zoom = (hd_zoom + delta).clamp(0.75, 2.0);
@@ -320,9 +644,10 @@ pub extern "C" fn hd_reset_zoom() {
 #[no_mangle]
 pub extern "C" fn hd_unproject_world(mx: i32, my: i32, out_x: *mut i32, out_y: *mut i32) {
     let z = unsafe { hd_zoom };
+    let dy = unsafe { hd_widescreen_dy };
     let (ux, uy) = if (z - 1.0).abs() > 0.001 {
         let px = 400.0f32;
-        let py = 270.0f32;
+        let py = 270.0f32 - dy as f32 * 0.5;
         (
             (px + (mx as f32 - px) / z).round() as i32,
             (py + (my as f32 - py) / z).round() as i32,

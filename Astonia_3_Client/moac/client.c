@@ -400,10 +400,11 @@ void sv_sethp(unsigned char *buf)
                         char pbuf[48];
                         if (diff < 0) {
                                 snprintf(pbuf, sizeof(pbuf), "%d HP", diff);
-                                hd_spawn_popup(pbuf, 255, 90, 90, 400 + hd_widescreen_dx / 2, 252);
+                                hd_spawn_popup(pbuf, 255, 90, 90, 400 + hd_widescreen_dx / 2, 252 + hd_widescreen_dy / 2);
+                                if (diff <= -4) hd_trigger_shake(diff <= -25 ? 6.0f : 3.0f);
                         } else if (diff >= 5) {
                                 snprintf(pbuf, sizeof(pbuf), "+%d HP", diff);
-                                hd_spawn_popup(pbuf, 100, 255, 130, 400 + hd_widescreen_dx / 2, 252);
+                                hd_spawn_popup(pbuf, 100, 255, 130, 400 + hd_widescreen_dx / 2, 252 + hd_widescreen_dy / 2);
                         }
                 }
                 hp = new_hp;
@@ -509,8 +510,9 @@ int sv_text(unsigned char *buf)
                 line[len]=0;
                 if (line[0]=='#') {
                         if (!isdigit(line[1])) {
-                                strcpy(tutor_text,line+1);
-                                show_tutor=1;
+                                /* Tutorial popups disabled */
+                                (void)tutor_text;
+                                show_tutor=0;
                         } else if (line[1]=='1') {
                                 strcpy(look_name,line+2);
                         } else if (line[1]=='2') {
@@ -826,7 +828,7 @@ void sv_gold(unsigned char *buf)
         if (gold > 0 && new_gold > gold) {
                 char pbuf[48];
                 snprintf(pbuf, sizeof(pbuf), "+%ug", new_gold - gold);
-                hd_spawn_popup(pbuf, 255, 215, 70, 400 + hd_widescreen_dx / 2, 235);
+                hd_spawn_popup(pbuf, 255, 215, 70, 400 + hd_widescreen_dx / 2, 235 + hd_widescreen_dy / 2);
                 hd_record_rpg_gain(0, (int)(new_gold - gold));
         }
         gold = new_gold;
@@ -853,7 +855,7 @@ void sv_exp(unsigned char *buf)
         if (experience > 0 && new_exp > experience) {
                 char pbuf[48];
                 snprintf(pbuf, sizeof(pbuf), "+%lu XP", new_exp - experience);
-                hd_spawn_popup(pbuf, 110, 235, 255, 400 + hd_widescreen_dx / 2, 218);
+                hd_spawn_popup(pbuf, 110, 235, 255, 400 + hd_widescreen_dx / 2, 218 + hd_widescreen_dy / 2);
                 hd_record_rpg_gain((int)(new_exp - experience), 0);
         }
         experience = new_exp;

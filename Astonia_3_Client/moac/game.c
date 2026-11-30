@@ -55,11 +55,30 @@ struct dl
         // int movy;
 
         DDFX ddfx;
+        unsigned char highlight;
 
         // functions to call
         char call;
         int call_x1,call_y1,call_x2,call_y2,call_x3;
 };
+
+int hd_player_frozen = 0;
+int hd_lock_type = 0;         /* 0=none, 1=character, 2=item/interactable */
+unsigned int hd_lock_cn = 0;
+int hd_lock_wx = 0;
+int hd_lock_wy = 0;
+
+int hd_is_friendly_char(int mn)
+{
+        unsigned int cn;
+        if (mn < 0 || mn >= MAPDX * MAPDY) return 0;
+        cn = map[mn].cn;
+        if (cn < 1 || cn >= MAXCHARS) return 0;
+        if (mn == mapmn(MAPDX / 2, MAPDY / 2)) return 1;
+        if (player[cn].pk_status >= 1) return 1; /* Players (1..5) + Server-tagged Friendly NPCs/Companions (6) */
+        if (strstr(player[cn].name, "Companion") != NULL) return 1;
+        return 0;
+}
 
 typedef struct dl DL;
 
@@ -400,7 +419,8 @@ void dl_play(void)
 		static unsigned char rt_grid[MAPDX * MAPDY * 4];
 		int gx, gy, map_torches = 0;
 
-		/* Build 73x73 tile-space occluder & emissive grid for GPU Ray-Traced Shadows & Path-Traced GI */
+		/* Build 73x73 tile-space occluder & emissive grid for GPU Ray-Traced Shadows, GI & Radar */
+		hd_minimap_clear();
 		for (gy = 0; gy < MAPDY; gy++) {
 			for (gx = 0; gx < MAPDX; gx++) {
 				int mn = gx + gy * MAPDX;
@@ -415,6 +435,16 @@ void dl_play(void)
 					int gs = (int)map[mn].gsprite;
 					int ris = (int)map[mn].ri.sprite;
 
+					/* Live Radar Minimap entity dots */
+					if (map[mn].csprite && !(gx == MAPDX / 2 && gy == MAPDY / 2)) {
+						int dot_kind = (map[mn].action >= 4 && map[mn].action <= 15) ? 2 : 1;
+						hd_minimap_dot(gx, gy, dot_kind);
+					} else if (map[mn].isprite && (map[mn].flags & CMF_TAKE)) {
+						hd_minimap_dot(gx, gy, 3);
+					} else if (map[mn].isprite && (ris == 50491 || ris == 50492 || ris == 50493)) {
+						hd_minimap_dot(gx, gy, 4);
+					}
+
 					/* Colored magic crystals / lanterns */
 					if (map[mn].isprite && ris == 50491) {
 						er = 255; eg = 60; eb = 45;
@@ -422,7 +452,7 @@ void dl_play(void)
 						er = 60; eg = 255; eb = 90;
 					} else if (map[mn].isprite && ris == 50493) {
 						er = 70; eg = 155; eb = 255;
-					} else if ((gs >= 21000 && gs <= 21028) || (gs >= 21450 && gs <= 21544)) {
+					} else if ((gs >= 14353 && gs <= 14368) || (gs >= 12163 && gs <= 12166)) {
 						/* Glowing molten lava tiles */
 						er = 255; eg = 100; eb = 22;
 					} else if (rl >= 11 && gx > 1 && gx < MAPDX - 2 && gy > 1 && gy < MAPDY - 2) {
@@ -443,7 +473,7 @@ void dl_play(void)
 						}
 					}
 
-					/* Emit point light for colored crystals & sparse lava hubs */
+					/* Emit point light for colored crystals & sparse lava hubs (+ heat haze) */
 					if ((er | eg | eb) && map_torches < 26 && abs(gx - MAPDX / 2) <= 18 && abs(gy - MAPDY / 2) <= 18) {
 						if (map[mn].isprite && (ris == 50491 || ris == 50492 || ris == 50493)) {
 							int sx, sy;
@@ -451,10 +481,11 @@ void dl_play(void)
 							hd_add_light((float)sx, (float)(sy - 16), x_offset, 150.0f,
 								(float)er / 255.0f, (float)eg / 255.0f, (float)eb / 255.0f, 0.68f, 0.35f);
 							map_torches++;
-						} else if (((gs >= 21000 && gs <= 21028) || (gs >= 21450 && gs <= 21544)) && ((gx + gy) % 3 == 0)) {
+						} else if (((gs >= 14353 && gs <= 14368) || (gs >= 12163 && gs <= 12166)) && ((gx + gy) % 3 == 0)) {
 							int sx, sy;
 							mtos(gx, gy, &sx, &sy);
 							hd_add_light((float)sx, (float)(sy - 6), x_offset, 120.0f, 1.0f, 0.38f, 0.08f, 0.40f, 0.85f);
+							hd_add_distortion((float)sx, (float)(sy - 10), x_offset, 62.0f, 0.90f, 1);
 							map_torches++;
 						}
 					}
@@ -470,7 +501,7 @@ void dl_play(void)
 		hd_update_rt_grid(rt_grid, MAPDX, MAPDY, (float)(mapoffx + mapaddx), (float)(mapoffy + mapaddy), originx, originy);
 
 		/* Subtle warm personal lantern aura around player */
-		hd_add_light(400.0f, 258.0f, x_offset, 155.0f, 1.0f, 0.78f, 0.52f, 0.28f, 0.25f);
+		{ extern int y_offset; hd_add_light(400.0f, (float)(258 - y_offset / 2), x_offset, 155.0f, 1.0f, 0.78f, 0.52f, 0.28f, 0.25f); }
 	}
         stat_dlsortcalls=0;
         stat_dlused=dlused;
@@ -484,6 +515,7 @@ void dl_play(void)
 
                 if (dlsort[d]->call==0) {
                         hd_underwater_flag = (dlsort[d]->ddfx.cb >= 80 && dlsort[d]->ddfx.sat >= 10) ? 1 : 0;
+                        hd_set_sprite_highlight(dlsort[d]->highlight);
                         dd_copysprite_fx(&dlsort[d]->ddfx,dlsort[d]->x,dlsort[d]->y-dlsort[d]->h);
                         hd_underwater_flag = 0;			
                 } else {			
@@ -1137,7 +1169,10 @@ static void display_game_spells(void)
                                                 {
                                                         extern int x_offset;
                                                         hd_add_light((float)x2, (float)(y2-18), x_offset, 125.0f, 0.40f, 0.85f, 1.0f, 0.95f, 1.0f);
-                                                        if (hd_subtick_alpha < 0.05f) hd_spawn_particles((float)x2, (float)(y2-18), x_offset, 0.45f, 0.88f, 1.0f, 6);
+                                                        if (hd_subtick_alpha < 0.05f) {
+                                                                hd_spawn_particles((float)x2, (float)(y2-18), x_offset, 0.45f, 0.88f, 1.0f, 10);
+                                                                hd_trigger_shake(1.8f);
+                                                        }
                                                 }
                                                 dl_call_strike(GME_LAY,x1,y1,h1,x2,y2,h2);
 						//addline("strike %d,%d to %d,%d",x1,y1,x2,y2);
@@ -1161,7 +1196,9 @@ static void display_game_spells(void)
 								float fade = 1.0f - (float)(tick - ceffect[nr].explode.start) / 8.0f;
 								hd_add_light((float)x, (float)(y-10), x_offset, 155.0f, 1.0f, 0.48f, 0.14f, 1.15f * fade, 1.0f);
 								if (tick == ceffect[nr].explode.start && hd_subtick_alpha < 0.05f) {
-									hd_spawn_particles((float)x, (float)(y-14), x_offset, 1.0f, 0.55f, 0.16f, 14);
+									hd_spawn_particles((float)x, (float)(y-14), x_offset, 1.0f, 0.55f, 0.16f, 22);
+									hd_add_distortion((float)x, (float)(y-10), x_offset, 145.0f, 1.20f, 0);
+									hd_trigger_shake(4.5f);
 								}
 							}
 							dl=dl_next_set(GME_LAY2,min(sprite+tick-ceffect[nr].explode.start,sprite+7),x,y-dx,DDFX_NLIGHT);
@@ -1338,6 +1375,8 @@ static void display_game_spells2(void)
                                 {
                                         extern int x_offset;
                                         hd_add_light((float)x, (float)(y-12), x_offset, 130.0f, 1.0f, 0.42f, 0.10f, 0.90f, 1.0f);
+                                        hd_add_distortion((float)x, (float)(y-16), x_offset, 48.0f, 1.15f, 1);
+                                        if (hd_subtick_alpha < 0.08f) hd_spawn_particles((float)x, (float)(y-18), x_offset, 1.0f, 0.50f, 0.12f, 2);
                                 }
                                 dl=dl_next_set(GME_LAY,1001,x,y,DDFX_NLIGHT);   // fireball
 				if (!dl) { note("error in fireball #2"); break; }
@@ -1483,20 +1522,31 @@ static void display_game_names(void)
 
                 x-=12;
                 y-=6;
-                if (map[mn].health>1) {
-                        dd_rect(x,y,x+25,y+1,blackcolor);
-                        dd_rect(x,y,x+map[mn].health/4,y+1,healthcolor);
-                        y++;
+                {
+                        extern int x_offset, y_offset, clipsx, clipsy, clipex, clipey;
+                        float hp_p = map[mn].health > 1 ? (float)map[mn].health / 100.0f : 0.0f;
+                        float sh_p = map[mn].shield > 1 ? (float)map[mn].shield / 100.0f : 0.0f;
+                        float mn_p = map[mn].mana > 1 ? (float)map[mn].mana / 100.0f : 0.0f;
+                        float cst_p = (map[mn].duration > 2 && map[mn].action >= 6 && map[mn].step > 0)
+                                ? (float)map[mn].step / (float)map[mn].duration : 0.0f;
+                        if (!hd_draw_unit_bar((float)(x + 12), (float)(y - 1), hp_p, sh_p, mn_p, cst_p,
+                                              x_offset, y_offset, clipsx, clipsy, clipex, clipey)) {
+                                if (map[mn].health>1) {
+                                        dd_rect(x,y,x+25,y+1,blackcolor);
+                                        dd_rect(x,y,x+map[mn].health/4,y+1,healthcolor);
+                                        y++;
+                                }
+                                if (map[mn].shield>1) {
+                                        dd_rect(x,y,x+25,y+1,blackcolor);
+                                        dd_rect(x,y,x+map[mn].shield/4,y+1,shieldcolor);
+                                        y++;
+                                }
+                                if (map[mn].mana>1) {
+                                        dd_rect(x,y,x+25,y+1,blackcolor);
+                                        dd_rect(x,y,x+map[mn].mana/4,y+1,manacolor);
+                                }
+                        }
                 }
-                if (map[mn].shield>1) {
-                        dd_rect(x,y,x+25,y+1,blackcolor);
-                        dd_rect(x,y,x+map[mn].shield/4,y+1,shieldcolor);
-                        y++;
-                }
-                if (map[mn].mana>1) {
-                        dd_rect(x,y,x+25,y+1,blackcolor);
-                        dd_rect(x,y,x+map[mn].mana/4,y+1,manacolor);
-                }		
         }
 }
 
@@ -1744,8 +1794,24 @@ void display_game_map(struct map *cmap)
 
                 // blit items
                 if (cmap[mn].isprite) {
-			dl=dl_next_set(get_lay_sprite(cmap[mn].isprite,GME_LAY),cmap[mn].ri.sprite,scrx,scry-8,itmsel==mn?DDFX_BRIGHT:light);
+			int it_wx = originx - MAPDX / 2 + (mn % MAPDX);
+			int it_wy = originy - MAPDY / 2 + (mn / MAPDX);
+			int it_dx = (mn % MAPDX) - (MAPDX / 2);
+			int it_dy = (mn / MAPDX) - (MAPDY / 2);
+			int it_dist2 = it_dx * it_dx + it_dy * it_dy;
+			int it_locked = (cmap == map && hd_lock_type == 2 && it_wx == hd_lock_wx && it_wy == hd_lock_wy);
+			int it_kind = (cmap[mn].flags & CMF_TAKE) ? 1 : ((cmap[mn].flags & CMF_USE) ? 4 : 0);
+
+			dl=dl_next_set(get_lay_sprite(cmap[mn].isprite,GME_LAY),cmap[mn].ri.sprite,scrx,scry-8,(itmsel==mn || it_locked)?DDFX_BRIGHT:light);
 			if (!dl) { note("error in game #8 (%d,%d)",cmap[mn].ri.sprite,cmap[mn].isprite); continue; }
+			if (itmsel==mn || it_locked || (hd_highlight_all && it_kind != 0)) {
+				dl->highlight = it_kind ? it_kind : 1;
+			}
+			if (cmap == map && it_kind != 0 && (it_locked || (hd_highlight_all && it_dist2 <= 144))) {
+				extern int x_offset, y_offset;
+				const char *ilbl = (it_kind == 1) ? "Loot" : "Use";
+				hd_draw_world_label((float)scrx, (float)(scry - 24), ilbl, it_locked ? 5 : it_kind, x_offset, y_offset);
+			}
 			if (lightquality&1) {
 				if ((mna=quick[i].mn[3])!=0 && (cmap[mna].rlight)) dl->ddfx.ll=cmap[mna].rlight; else dl->ddfx.ll=light;
 				if ((mna=quick[i].mn[5])!=0 && (cmap[mna].rlight)) dl->ddfx.rl=cmap[mna].rlight; else dl->ddfx.rl=light;
@@ -1787,9 +1853,39 @@ void display_game_map(struct map *cmap)
 
                 // blit chars
                 if (cmap[mn].csprite) {
+                        int is_self = (mn == mapmn(MAPDX / 2, MAPDY / 2));
+                        int is_fr = is_self ? 1 : hd_is_friendly_char(mn);
+                        int ch_locked = (cmap == map && !is_self && hd_lock_type == 1 && map[mn].cn && map[mn].cn == hd_lock_cn);
+                        int ch_dx = (mn % MAPDX) - (MAPDX / 2);
+                        int ch_dy = (mn / MAPDX) - (MAPDY / 2);
+                        int ch_dist2 = ch_dx * ch_dx + ch_dy * ch_dy;
+
                         dl_call_shadow(GND_LAY + 8, scrx + cmap[mn].xadd, scry + cmap[mn].yadd + 2, 13, 6, 38);
-                        dl=dl_next_set(GME_LAY,cmap[mn].rc.sprite,scrx+cmap[mn].xadd,scry+cmap[mn].yadd,chrsel==mn?DDFX_BRIGHT:light);
+                        if (ch_locked) {
+                                extern int x_offset, y_offset, clipsx, clipsy, clipex, clipey;
+                                float pulse = 0.65f + 0.35f * (float)sin((double)GetTickCount() * 0.008);
+                                hd_draw_magic_ring(
+                                        (float)(scrx + cmap[mn].xadd),
+                                        (float)(scry + cmap[mn].yadd + 1),
+                                        15.0f + pulse * 3.0f,
+                                        is_fr ? 0.30f : 1.0f,
+                                        is_fr ? 0.85f : 0.78f,
+                                        is_fr ? 1.0f : 0.22f,
+                                        0.72f * pulse,
+                                        x_offset, y_offset, clipsx, clipsy, clipex, clipey
+                                );
+                        }
+                        dl=dl_next_set(GME_LAY,cmap[mn].rc.sprite,scrx+cmap[mn].xadd,scry+cmap[mn].yadd,(chrsel==mn || ch_locked)?DDFX_BRIGHT:light);
 			if (!dl) { note("error in game #9"); continue; }
+			if (chrsel==mn || ch_locked || (!is_self && hd_highlight_all)) {
+				dl->highlight = is_fr ? 3 : 2;
+			}
+			if (cmap == map && !is_self && (ch_locked || (hd_highlight_all && ch_dist2 <= 196))) {
+				extern int x_offset, y_offset;
+				unsigned int ccn = map[mn].cn;
+				const char *cnm = (ccn > 0 && ccn < MAXCHARS && player[ccn].name[0]) ? player[ccn].name : (is_fr ? "NPC" : "Enemy");
+				hd_draw_world_label((float)(scrx + cmap[mn].xadd), (float)(scry + cmap[mn].yadd - 46), cnm, ch_locked ? 5 : (is_fr ? 3 : 2), x_offset, y_offset);
+			}
 			sink=get_sink(mn,cmap);
                         dl->ddfx.sink=sink;
 			dl->y+=sink/2;
@@ -1807,6 +1903,7 @@ void display_game_map(struct map *cmap)
 			dl->ddfx.shine=cmap[mn].rc.shine;
 
                         // check for spells on char
+                        if (mn == mapmn(MAPDX / 2, MAPDY / 2)) hd_player_frozen = 0;
                         for (nr=0; nr<MAXEF; nr++) {
                                 if (!ueffect[nr]) continue;
                                 if ((unsigned int)ceffect[nr].freeze.cn==map[mn].cn && ceffect[nr].generic.type==11) { // freeze
@@ -1819,6 +1916,7 @@ void display_game_map(struct map *cmap)
 					} else if ((diff=ceffect[nr].freeze.stop-tick)<DDFX_MAX_FREEZE*4) {	// ending
 						dl->ddfx.freeze=diff/4;						
 					} else dl->ddfx.freeze=DDFX_MAX_FREEZE-1;		// running
+					if (mn == mapmn(MAPDX / 2, MAPDY / 2) && dl->ddfx.freeze > 0) hd_player_frozen = 1;
                                 }
 				if ((unsigned int)ceffect[nr].curse.cn==map[mn].cn && ceffect[nr].generic.type==18) { // curse
 					
@@ -1894,7 +1992,58 @@ void display_game_map(struct map *cmap)
                 dl_play();		
 
 		// act (text)  quick and dirty
-		if (act!=PAC_MOVE) display_game_act();		
+		if (act!=PAC_MOVE) display_game_act();
+
+		/* Feed Top-Center Target Frame (Tab-locked target takes priority over mouse hover) */
+		{
+			int tf_set = 0;
+			if (hd_lock_type == 1 && hd_lock_cn > 0) {
+				int k, found_mn = -1;
+				for (k = 0; k < MAPDX * MAPDY; k++) {
+					if (map[k].csprite && map[k].cn == hd_lock_cn && (map[k].flags & CMF_VISIBLE)) {
+						found_mn = k;
+						break;
+					}
+				}
+				if (found_mn != -1) {
+					unsigned int cn = map[found_mn].cn;
+					int fr = hd_is_friendly_char(found_mn);
+					const char *nm = (cn < MAXCHARS && player[cn].name[0]) ? player[cn].name : (fr ? "NPC" : "Enemy");
+					int lv = (cn < MAXCHARS) ? player[cn].level : 0;
+					hd_set_target_frame(1, nm, lv, map[found_mn].health / 100.0f, map[found_mn].shield / 100.0f, fr ? 3 : 2, 1);
+					tf_set = 1;
+				} else {
+					hd_lock_type = 0;
+					hd_lock_cn = 0;
+				}
+			} else if (hd_lock_type == 2) {
+				int lx = hd_lock_wx - (originx - MAPDX / 2);
+				int ly = hd_lock_wy - (originy - MAPDY / 2);
+				if (lx >= 0 && lx < MAPDX && ly >= 0 && ly < MAPDY) {
+					int k = lx + ly * MAPDX;
+					if (map[k].isprite && (map[k].flags & (CMF_TAKE | CMF_USE)) && (map[k].flags & CMF_VISIBLE)) {
+						int is_take = (map[k].flags & CMF_TAKE) ? 1 : 0;
+						hd_set_target_frame(1, is_take ? "Ground Loot" : "Interactable", 0, 1.0f, 0.0f, is_take ? 1 : 4, 1);
+						tf_set = 1;
+					} else {
+						hd_lock_type = 0;
+					}
+				} else {
+					hd_lock_type = 0;
+				}
+			}
+			if (!tf_set && chrsel >= 0 && chrsel < MAPDX * MAPDY && chrsel != mapmn(MAPDX / 2, MAPDY / 2) && map[chrsel].csprite && map[chrsel].cn) {
+				unsigned int cn = map[chrsel].cn;
+				int fr = hd_is_friendly_char(chrsel);
+				const char *nm = (cn < MAXCHARS && player[cn].name[0]) ? player[cn].name : (fr ? "NPC" : "Enemy");
+				int lv = (cn < MAXCHARS) ? player[cn].level : 0;
+				hd_set_target_frame(1, nm, lv, map[chrsel].health / 100.0f, map[chrsel].shield / 100.0f, fr ? 3 : 2, 0);
+				tf_set = 1;
+			}
+			if (!tf_set) {
+				hd_set_target_frame(0, "", 0, 0.0f, 0.0f, 0, 0);
+			}
+		}
 	}			
 }
 
@@ -2515,7 +2664,7 @@ void make_quick(int game)
                 if (editor) return;
 #endif
                 note("make_quick: game");
-                set_mapoff(400,270,MAPDX,MAPDY);
+                { extern int y_offset; set_mapoff(400, 270 - y_offset / 2, MAPDX, MAPDY); }
                 set_mapadd(0,0);
         }
 #ifdef EDITOR

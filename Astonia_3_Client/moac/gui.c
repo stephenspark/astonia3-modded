@@ -361,6 +361,139 @@ void set_dot(int didx, int x, int y, int flags)
         dot[didx].y=y;
 }
 
+void set_but(int bidx, int x, int y, int hitrad, int id, int val, int flags);
+
+/* Compute edge-docked Modern HUD drawer rects in game-space (already subtracting x_offset/y_offset) */
+static void gui_get_modern_drawer_rects(
+	int *bag_x0, int *bag_y0, int *bag_x1, int *bag_y1,
+	int *con_x0, int *con_y0, int *con_x1, int *con_y1,
+	int *skl_x0, int *skl_y0, int *skl_x1, int *skl_y1)
+{
+	extern int x_offset, y_offset;
+	int r_edge = XRES - x_offset - 10;
+	int b_edge = YRES - y_offset - 10;
+	int l_edge = -x_offset + 10;
+	int t_edge = -y_offset + 38;
+
+	/* Right-hand Equipment + Inventory + Gold drawer (196 x 352, fits cleanly below top-right minimap) */
+	int bw = 196, bh = 352;
+	int bx1 = r_edge;
+	int bx0 = bx1 - bw;
+	int by1 = b_edge;
+	int by0 = by1 - bh;
+	if (by0 < t_edge) { by0 = t_edge; by1 = by0 + bh; }
+
+	/* Container / Shop drawer docked right beside the Bag drawer for effortless drag-and-drop */
+	int cw = 196, ch = 198;
+	int cx1 = bx0 - 8;
+	int cx0 = cx1 - cw;
+	int cy1 = by1;
+	int cy0 = cy1 - ch;
+
+	/* Left-hand Skills drawer docked cleanly below top status strip and above bottom-left chat */
+	int sw = 204, sh = 196;
+	int sx0 = l_edge;
+	int sx1 = sx0 + sw;
+	int sy0 = t_edge;
+	int sy1 = sy0 + sh;
+
+	if (bag_x0) *bag_x0 = bx0; if (bag_y0) *bag_y0 = by0; if (bag_x1) *bag_x1 = bx1; if (bag_y1) *bag_y1 = by1;
+	if (con_x0) *con_x0 = cx0; if (con_y0) *con_y0 = cy0; if (con_x1) *con_x1 = cx1; if (con_y1) *con_y1 = cy1;
+	if (skl_x0) *skl_x0 = sx0; if (skl_y0) *skl_y0 = sy0; if (skl_x1) *skl_x1 = sx1; if (skl_y1) *skl_y1 = sy1;
+}
+
+void gui_update_top_layout(void)
+{
+	extern int x_offset, y_offset;
+	int i, x, y;
+	if (!dot || !but || !dot[DOT_BR].x) return;
+
+	if (!hd_modern_hud) {
+		/* Classic 800x600 layout */
+		set_dot(DOT_WEA, 180, 20 - y_offset, DOTF_H|DOTF_V);
+		set_dot(DOT_INV, 660, 458, DOTF_H|DOTF_V);
+		set_dot(DOT_CON, 20,  458, DOTF_H|DOTF_V);
+		set_dot(DOT_SKL, 8,   443, DOTF_V);
+		set_dot(DOT_GLD, 195, 580, DOTF_H|DOTF_V);
+		set_dot(DOT_JNK, 610, 580, DOTF_H|DOTF_V);
+		set_dot(DOT_SCL, 165, 0,   DOTF_V);
+		set_dot(DOT_SCR, 635, 0,   DOTF_V);
+		set_dot(DOT_SCU, 0,   445, DOTF_H);
+		set_dot(DOT_SCD, 0,   590, DOTF_H);
+
+		for (i=0; i<12; i++) set_but(BUT_WEA_BEG+i, dot[DOT_WEA].x+i*FDX, dot[DOT_WEA].y, 40, BUTID_WEA, 0, 0);
+		for (x=0; x<4; x++) for (y=0; y<4; y++) set_but(BUT_INV_BEG+x+y*4, dot[DOT_INV].x+x*FDX, dot[DOT_INV].y+y*FDX, 40, BUTID_INV, 0, 0);
+		for (x=0; x<4; x++) for (y=0; y<4; y++) set_but(BUT_CON_BEG+x+y*4, dot[DOT_CON].x+x*FDX, dot[DOT_CON].y+y*FDX, 40, BUTID_CON, 0, 0);
+		for (i=0; i<16; i++) set_but(BUT_SKL_BEG+i, dot[DOT_SKL].x, dot[DOT_SKL].y+i*LINEHEIGHT, 40, BUTID_SKL, 0, but[BUT_SKL_BEG+i].flags);
+
+		but[BUT_SCL_UP].x = dot[DOT_SCL].x; but[BUT_SCL_UP].y = dot[DOT_SCU].y;
+		but[BUT_SCL_TR].x = dot[DOT_SCL].x;
+		but[BUT_SCL_DW].x = dot[DOT_SCL].x; but[BUT_SCL_DW].y = dot[DOT_SCD].y;
+
+		but[BUT_SCR_UP].x = dot[DOT_SCR].x; but[BUT_SCR_UP].y = dot[DOT_SCU].y;
+		but[BUT_SCR_TR].x = dot[DOT_SCR].x;
+		but[BUT_SCR_DW].x = dot[DOT_SCR].x; but[BUT_SCR_DW].y = dot[DOT_SCD].y;
+
+		but[BUT_GLD].x = dot[DOT_GLD].x; but[BUT_GLD].y = dot[DOT_GLD].y;
+		but[BUT_JNK].x = dot[DOT_JNK].x; but[BUT_JNK].y = dot[DOT_JNK].y;
+	} else {
+		/* Modern HUD: cleanly edge-docked drawers */
+		int bx0, by0, bx1, by1, cx0, cy0, cx1, cy1, sx0, sy0, sx1, sy1;
+		gui_get_modern_drawer_rects(&bx0, &by0, &bx1, &by1, &cx0, &cy0, &cx1, &cy1, &sx0, &sy0, &sx1, &sy1);
+
+		/* 12 Equipment slots in a neat 4x3 grid in the top half of the Bag & Gear drawer */
+		for (i = 0; i < 12; i++) {
+			int col = i % 4;
+			int row = i / 4;
+			set_but(BUT_WEA_BEG + i, bx0 + 36 + col * 42, by0 + 42 + row * 40, 40, BUTID_WEA, 0, 0);
+		}
+		/* 4x4 Inventory grid in bottom half of Bag & Gear drawer + right scrollbar on its left */
+		for (x = 0; x < 4; x++) {
+			for (y = 0; y < 4; y++) {
+				set_but(BUT_INV_BEG + x + y * 4, bx0 + 48 + x * FDX, by0 + 180 + y * FDX, 40, BUTID_INV, 0, 0);
+			}
+		}
+		but[BUT_SCR_UP].x = bx0 + 14; but[BUT_SCR_UP].y = by0 + 166;
+		but[BUT_SCR_TR].x = bx0 + 14;
+		but[BUT_SCR_DW].x = bx0 + 14; but[BUT_SCR_DW].y = by0 + 312;
+
+		/* Gold & Trash neatly tucked into Bag & Gear drawer footer */
+		but[BUT_GLD].x = bx0 + 54; but[BUT_GLD].y = by1 - 24;
+		but[BUT_JNK].x = bx1 - 30; but[BUT_JNK].y = by1 - 22;
+
+		/* Container / Shop 4x4 grid beside the Bag drawer */
+		for (x = 0; x < 4; x++) {
+			for (y = 0; y < 4; y++) {
+				set_but(BUT_CON_BEG + x + y * 4, cx0 + 28 + x * FDX, cy0 + 44 + y * FDX, 40, BUTID_CON, 0, 0);
+			}
+		}
+
+		/* Skills 16 rows in Top-Left Skills drawer */
+		for (i = 0; i < 16; i++) {
+			set_but(BUT_SKL_BEG + i, sx0 + 12, sy0 + 32 + i * LINEHEIGHT, 40, BUTID_SKL, 0, but[BUT_SKL_BEG + i].flags);
+		}
+
+		/* Left scrollbar serves Container when con_cnt > 0, else Skills */
+		if (con_cnt > 0) {
+			but[BUT_SCL_UP].x = cx1 - 16; but[BUT_SCL_UP].y = cy0 + 30;
+			but[BUT_SCL_TR].x = cx1 - 16;
+			but[BUT_SCL_DW].x = cx1 - 16; but[BUT_SCL_DW].y = cy1 - 14;
+		} else {
+			but[BUT_SCL_UP].x = sx1 - 16; but[BUT_SCL_UP].y = sy0 + 28;
+			but[BUT_SCL_TR].x = sx1 - 16;
+			but[BUT_SCL_DW].x = sx1 - 16; but[BUT_SCL_DW].y = sy1 - 12;
+		}
+	}
+
+	/* Keep scrollbar thumb synced to new track endpoints */
+	but[BUT_SCR_TR].y = but[BUT_SCR_UP].y + 10 + (but[BUT_SCR_DW].y - but[BUT_SCR_UP].y - 20) * invoff / max(1, max_invoff);
+	if (con_cnt > 0) {
+		but[BUT_SCL_TR].y = but[BUT_SCL_UP].y + 10 + (but[BUT_SCL_DW].y - but[BUT_SCL_UP].y - 20) * conoff / max(1, max_conoff);
+	} else {
+		but[BUT_SCL_TR].y = but[BUT_SCL_UP].y + 10 + (but[BUT_SCL_DW].y - but[BUT_SCL_UP].y - 20) * skloff / max(1, max_skloff);
+	}
+}
+
 void set_but(int bidx, int x, int y, int hitrad, int id, int val, int flags)
 {
         PARANOIA( if (bidx<0 || bidx>=MAX_BUT) paranoia("set_but: ill bidx=%d",bidx); )
@@ -704,19 +837,21 @@ static void display_container(void)
 
 static void display_scrollbars(void)
 {
-        dd_copysprite(SPR_SCRBAR,but[BUT_SCL_UP].x,but[BUT_SCL_UP].y+(but[BUT_SCL_DW].y-but[BUT_SCL_UP].y)/2,DDFX_NLIGHT,DD_OFFSET);
-        // dd_copysprite(34,but[BUT_SCL_UP].x,but[BUT_SCL_UP].y+4,DDFX_NLIGHT,DD_OFFSET);
-        // dd_copysprite(34,but[BUT_SCL_DW].x,but[BUT_SCL_DW].y-4,DDFX_NLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRUP,but[BUT_SCL_UP].x,but[BUT_SCL_UP].y,butsel==BUT_SCL_UP?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRLT,but[BUT_SCL_TR].x,but[BUT_SCL_TR].y,butsel==BUT_SCL_TR?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRDW,but[BUT_SCL_DW].x,but[BUT_SCL_DW].y,butsel==BUT_SCL_DW?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+	int show_left  = !hd_modern_hud || con_cnt > 0 || hd_drawer_mode == 2;
+	int show_right = !hd_modern_hud || con_cnt > 0 || hd_drawer_mode == 1;
 
-        dd_copysprite(SPR_SCRBAR,but[BUT_SCR_UP].x,but[BUT_SCR_UP].y+(but[BUT_SCR_DW].y-but[BUT_SCR_UP].y)/2,DDFX_NLIGHT,DD_OFFSET);
-        // dd_copysprite(32,but[BUT_SCR_UP].x,but[BUT_SCR_UP].y+4,DDFX_NLIGHT,DD_OFFSET);
-        // dd_copysprite(32,but[BUT_SCR_DW].x,but[BUT_SCR_DW].y-4,DDFX_NLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRUP,but[BUT_SCR_UP].x,but[BUT_SCR_UP].y,butsel==BUT_SCR_UP?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRRT,but[BUT_SCR_TR].x,but[BUT_SCR_TR].y,butsel==BUT_SCR_TR?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
-        dd_copysprite(SPR_SCRDW,but[BUT_SCR_DW].x,but[BUT_SCR_DW].y,butsel==BUT_SCR_DW?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+	if (show_left) {
+		dd_copysprite(SPR_SCRBAR,but[BUT_SCL_UP].x,but[BUT_SCL_UP].y+(but[BUT_SCL_DW].y-but[BUT_SCL_UP].y)/2,DDFX_NLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRUP,but[BUT_SCL_UP].x,but[BUT_SCL_UP].y,butsel==BUT_SCL_UP?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRLT,but[BUT_SCL_TR].x,but[BUT_SCL_TR].y,butsel==BUT_SCL_TR?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRDW,but[BUT_SCL_DW].x,but[BUT_SCL_DW].y,butsel==BUT_SCL_DW?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+	}
+	if (show_right) {
+		dd_copysprite(SPR_SCRBAR,but[BUT_SCR_UP].x,but[BUT_SCR_UP].y+(but[BUT_SCR_DW].y-but[BUT_SCR_UP].y)/2,DDFX_NLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRUP,but[BUT_SCR_UP].x,but[BUT_SCR_UP].y,butsel==BUT_SCR_UP?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRRT,but[BUT_SCR_TR].x,but[BUT_SCR_TR].y,butsel==BUT_SCR_TR?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+		dd_copysprite(SPR_SCRDW,but[BUT_SCR_DW].x,but[BUT_SCR_DW].y,butsel==BUT_SCR_DW?FX_ITEMBRIGHT:FX_ITEMLIGHT,DD_OFFSET);
+	}
 }
 
 static void display_citem(void)
@@ -1233,6 +1368,187 @@ void trans_date(int t,int *phour,int *pmin)
 
 static char time_text[120];
 
+extern int hd_lock_type;
+extern unsigned int hd_lock_cn;
+extern int hd_lock_wx;
+extern int hd_lock_wy;
+extern int hd_is_friendly_char(int mn);
+extern void dd_sync_modern_chat(void);
+extern int mil_exp;
+extern char cmdline[];
+
+typedef struct {
+	int type;       /* 1=char, 2=item */
+	int prio;       /* 0=enemy, 1=loot, 2=use, 3=npc */
+	int dist2;
+	unsigned int cn;
+	int wx, wy;
+	int mn;
+} HD_TARGET_CAND;
+
+static void hd_cycle_target(int reverse)
+{
+	HD_TARGET_CAND cands[64];
+	int count = 0;
+	int gx, gy, i, j, cur_idx = -1, next_idx;
+	int cx = MAPDX / 2, cy = MAPDY / 2;
+	unsigned int my_cn = map[mapmn(cx, cy)].cn;
+
+	for (gy = cy - 14; gy <= cy + 14; gy++) {
+		if (gy < 0 || gy >= MAPDY) continue;
+		for (gx = cx - 14; gx <= cx + 14; gx++) {
+			int mn, dx, dy, d2;
+			if (gx < 0 || gx >= MAPDX) continue;
+			if (gx == cx && gy == cy) continue;
+			mn = gx + gy * MAPDX;
+			if (!(map[mn].flags & CMF_VISIBLE)) continue;
+			dx = gx - cx; dy = gy - cy; d2 = dx * dx + dy * dy;
+
+			if (map[mn].csprite && map[mn].cn && map[mn].cn != my_cn && d2 <= 196 && count < 64) {
+				int fr = hd_is_friendly_char(mn);
+				cands[count].type = 1;
+				cands[count].prio = fr ? 3 : 0;
+				cands[count].dist2 = d2;
+				cands[count].cn = map[mn].cn;
+				cands[count].wx = originx - cx + gx;
+				cands[count].wy = originy - cy + gy;
+				cands[count].mn = mn;
+				count++;
+			} else if (map[mn].isprite && (map[mn].flags & (CMF_TAKE | CMF_USE)) && d2 <= 64 && count < 64) {
+				cands[count].type = 2;
+				cands[count].prio = (map[mn].flags & CMF_TAKE) ? 1 : 2;
+				cands[count].dist2 = d2;
+				cands[count].cn = 0;
+				cands[count].wx = originx - cx + gx;
+				cands[count].wy = originy - cy + gy;
+				cands[count].mn = mn;
+				count++;
+			}
+		}
+	}
+
+	if (count == 0) {
+		hd_lock_type = 0;
+		hd_lock_cn = 0;
+		return;
+	}
+
+	/* Sort by (priority, dist2, mn) */
+	for (i = 0; i < count - 1; i++) {
+		for (j = i + 1; j < count; j++) {
+			int swap = 0;
+			if (cands[j].prio < cands[i].prio) swap = 1;
+			else if (cands[j].prio == cands[i].prio && cands[j].dist2 < cands[i].dist2) swap = 1;
+			else if (cands[j].prio == cands[i].prio && cands[j].dist2 == cands[i].dist2 && cands[j].mn < cands[i].mn) swap = 1;
+			if (swap) {
+				HD_TARGET_CAND tmp = cands[i];
+				cands[i] = cands[j];
+				cands[j] = tmp;
+			}
+		}
+	}
+
+	for (i = 0; i < count; i++) {
+		if (hd_lock_type == 1 && cands[i].type == 1 && cands[i].cn == hd_lock_cn) { cur_idx = i; break; }
+		if (hd_lock_type == 2 && cands[i].type == 2 && cands[i].wx == hd_lock_wx && cands[i].wy == hd_lock_wy) { cur_idx = i; break; }
+	}
+
+	if (cur_idx == -1) next_idx = reverse ? (count - 1) : 0;
+	else next_idx = reverse ? ((cur_idx + count - 1) % count) : ((cur_idx + 1) % count);
+
+	hd_lock_type = cands[next_idx].type;
+	hd_lock_cn = cands[next_idx].cn;
+	hd_lock_wx = cands[next_idx].wx;
+	hd_lock_wy = cands[next_idx].wy;
+}
+
+static void hd_smart_interact(void)
+{
+	int cx = MAPDX / 2, cy = MAPDY / 2;
+	unsigned int my_cn = map[mapmn(cx, cy)].cn;
+	int gx, gy;
+
+	/* 1. Act on currently Tab-locked target if still visible */
+	if (hd_lock_type == 1 && hd_lock_cn > 0) {
+		for (gy = 0; gy < MAPDY; gy++) {
+			for (gx = 0; gx < MAPDX; gx++) {
+				int mn = gx + gy * MAPDX;
+				if (map[mn].csprite && map[mn].cn == hd_lock_cn && (map[mn].flags & CMF_VISIBLE)) {
+					int dx = gx - cx, dy = gy - cy;
+					int d2 = dx * dx + dy * dy;
+					if (hd_is_friendly_char(mn)) {
+						if (d2 <= 9) cmd_text("hi");
+						else cmd_move(originx - cx + gx, originy - cy + gy);
+					} else {
+						cmd_kill(hd_lock_cn);
+					}
+					return;
+				}
+			}
+		}
+	} else if (hd_lock_type == 2) {
+		int lx = hd_lock_wx - (originx - cx);
+		int ly = hd_lock_wy - (originy - cy);
+		if (lx >= 0 && lx < MAPDX && ly >= 0 && ly < MAPDY) {
+			int mn = lx + ly * MAPDX;
+			if (map[mn].isprite && (map[mn].flags & CMF_VISIBLE)) {
+				if (map[mn].flags & CMF_TAKE) { cmd_take(hd_lock_wx, hd_lock_wy); return; }
+				if (map[mn].flags & CMF_USE)  { cmd_use(hd_lock_wx, hd_lock_wy);  return; }
+			}
+		}
+	}
+
+	/* 2. Otherwise smartly pick nearest reachable Loot -> Door/Chest/Use -> Enemy -> Friendly NPC */
+	{
+		int best_prio = 99, best_d2 = 999999, best_mn = -1;
+		int best_wx = 0, best_wy = 0;
+		unsigned int best_cn = 0;
+
+		for (gy = cy - 6; gy <= cy + 6; gy++) {
+			if (gy < 0 || gy >= MAPDY) continue;
+			for (gx = cx - 6; gx <= cx + 6; gx++) {
+				int mn, dx, dy, d2, prio = 99;
+				if (gx < 0 || gx >= MAPDX) continue;
+				if (gx == cx && gy == cy) continue;
+				mn = gx + gy * MAPDX;
+				if (!(map[mn].flags & CMF_VISIBLE)) continue;
+				dx = gx - cx; dy = gy - cy; d2 = dx * dx + dy * dy;
+
+				if (map[mn].isprite && (map[mn].flags & CMF_TAKE) && d2 <= 20) prio = 0;
+				else if (map[mn].isprite && (map[mn].flags & CMF_USE) && d2 <= 20) prio = 1;
+				else if (map[mn].csprite && map[mn].cn && map[mn].cn != my_cn) {
+					int fr = hd_is_friendly_char(mn);
+					if (!fr && d2 <= 36) prio = 2;
+					else if (fr && d2 <= 10) prio = 3;
+				}
+				if (prio < best_prio || (prio == best_prio && d2 < best_d2)) {
+					best_prio = prio;
+					best_d2 = d2;
+					best_mn = mn;
+					best_wx = originx - cx + gx;
+					best_wy = originy - cy + gy;
+					best_cn = map[mn].cn;
+				}
+			}
+		}
+
+		if (best_mn != -1) {
+			if (best_prio == 0) {
+				cmd_take(best_wx, best_wy);
+			} else if (best_prio == 1) {
+				cmd_use(best_wx, best_wy);
+			} else if (best_prio == 2) {
+				hd_lock_type = 1;
+				hd_lock_cn = best_cn;
+				cmd_kill(best_cn);
+			} else if (best_prio == 3) {
+				if (best_d2 <= 9) cmd_text("hi");
+				else cmd_move(best_wx, best_wy);
+			}
+		}
+	}
+}
+
 static void display_screen(void)
 {
         int h,m;
@@ -1241,8 +1557,11 @@ static void display_screen(void)
 	extern int realtime;
 
         //dd_copysprite(9,0,0,DDFX_NLIGHT,DD_NORMAL);
-	dd_copysprite(999,0,0,DDFX_NLIGHT,DD_NORMAL);
-	dd_copysprite(998,0,430,DDFX_NLIGHT,DD_NORMAL);
+	if (!hd_modern_hud) {
+		extern int y_offset;
+		dd_copysprite(999,0,-y_offset,DDFX_NLIGHT,DD_NORMAL);
+		dd_copysprite(998,0,430,DDFX_NLIGHT,DD_NORMAL);
+	}
 
         trans_date(realtime,&h,&m);
 
@@ -1263,16 +1582,28 @@ static void display_screen(void)
 	if (m2!=rm2) rm2++;
 	if (rm2==30) rm2=0;
 
-        dd_copysprite(200+rh1,730+0*10-2,5+3,DDFX_NLIGHT,DD_NORMAL);
-        dd_copysprite(200+rh2,730+1*10-2,5+3,DDFX_NLIGHT,DD_NORMAL);
-        dd_copysprite(200+rm1,734+2*10-2,5+3,DDFX_NLIGHT,DD_NORMAL);
-        dd_copysprite(200+rm2,734+3*10-2,5+3,DDFX_NLIGHT,DD_NORMAL);
+	if (!hd_modern_hud) {
+		extern int y_offset;
+		dd_copysprite(200+rh1,730+0*10-2,5+3-y_offset,DDFX_NLIGHT,DD_NORMAL);
+		dd_copysprite(200+rh2,730+1*10-2,5+3-y_offset,DDFX_NLIGHT,DD_NORMAL);
+		dd_copysprite(200+rm1,734+2*10-2,5+3-y_offset,DDFX_NLIGHT,DD_NORMAL);
+		dd_copysprite(200+rm2,734+3*10-2,5+3-y_offset,DDFX_NLIGHT,DD_NORMAL);
+	}
 
 	sprintf(time_text,"%02d:%02d Astonia Standard Time",h,m);
         {
                 int cmn = mapmn(MAPDX/2, MAPDY/2);
                 int indoor = (map[cmn].flags & CMF_UNDERWATER) ? 1 : (map[cmn].rlight < 10 && (h >= 7 && h < 19) ? 1 : 0);
                 hd_set_environment(indoor, h);
+                {
+                        extern int hd_player_frozen;
+                        int mhp = value[0][V_HP];
+                        int mmn = value[0][V_MANA];
+                        float hp_pct = mhp > 0 ? (float)hp / (float)mhp : 1.0f;
+                        float mn_pct = mmn > 0 ? (float)mana / (float)mmn : 1.0f;
+                        float sh_pct = mhp > 0 ? (float)lifeshield / (float)mhp : 0.0f;
+                        hd_set_player_status(hp_pct, mn_pct, sh_pct, hd_player_frozen);
+                }
         }
 }
 
@@ -1357,12 +1688,15 @@ static void display_mouseover(void)
 		if (mousex>=177 && mousex<=184) dd_drawtext(mousex,mousey-16,0xffff,DD_BIG|DD_FRAME|DD_CENTER,potion_text);
 	}
 
-	if (mousex>=25 && mousex<=135) {
-		if (mousey>=5 && mousey<=13) dd_drawtext(mousex+16,mousey-4,0xffff,DD_BIG|DD_FRAME,level_text);
-		if (mousey>=22 && mousey<=30) dd_drawtext(mousex+16,mousey-4,0xffff,DD_BIG|DD_FRAME,rank_text);
+	{
+		extern int y_offset;
+		int top_my = mousey + y_offset;
+		if (mousex>=25 && mousex<=135) {
+			if (top_my>=5 && top_my<=13) dd_drawtext(mousex+16,mousey-4,0xffff,DD_BIG|DD_FRAME,level_text);
+			if (top_my>=22 && top_my<=30) dd_drawtext(mousex+16,mousey-4,0xffff,DD_BIG|DD_FRAME,rank_text);
+		}
+		if (mousex>=728 && mousex<=772 && top_my>=7 && top_my<=17) dd_drawtext(mousex-16,mousey-4,0xffff,DD_BIG|DD_FRAME|DD_RIGHT,time_text);
 	}
-
-	if (mousex>=728 && mousex<=772 && mousey>=7 && mousey<=17) dd_drawtext(mousex-16,mousey-4,0xffff,DD_BIG|DD_FRAME|DD_RIGHT,time_text);
 }
 
 static void display_selfspells(void)
@@ -1447,10 +1781,13 @@ static void display_exp(void)
 			last_exp=expe;
 		}
 
-		dd_push_clip();
-		dd_more_clip(0,0,31+100-100*step/total,8+7);
-                dd_copysprite(996,31,7,exp_ticker ? DDFX_BRIGHT : DDFX_NLIGHT,DD_NORMAL);
-                dd_pop_clip();
+		{
+			extern int y_offset;
+			dd_push_clip();
+			dd_more_clip(0,-y_offset,31+100-100*step/total,8+7-y_offset);
+			dd_copysprite(996,31,7-y_offset,exp_ticker ? DDFX_BRIGHT : DDFX_NLIGHT,DD_NORMAL);
+			dd_pop_clip();
+		}
 
                 if (exp_ticker) exp_ticker--;
 
@@ -1515,10 +1852,13 @@ static void display_military(void)
 
         if (mil_exp && total) {
 		if (rank<24) {
-			dd_push_clip();
-			dd_more_clip(0,0,31+100*step/total,8+24);
-			dd_copysprite(993,31,24,DDFX_NLIGHT,DD_NORMAL);
-			dd_pop_clip();
+			{
+				extern int y_offset;
+				dd_push_clip();
+				dd_more_clip(0,-y_offset,31+100*step/total,8+24-y_offset);
+				dd_copysprite(993,31,24-y_offset,DDFX_NLIGHT,DD_NORMAL);
+				dd_pop_clip();
+			}
 	
 			sprintf(rank_text,"Rank: '%s' to '%s'",rankname[rank],rankname[rank+1]);
 		} else sprintf(rank_text,"Rank: Warlord of Astonia");
@@ -1629,46 +1969,161 @@ static void display(void)
         }
 
         dd_push_clip();
-	if (hd_widescreen) {
-		dd_more_clip(-hd_widescreen_dx/2, 0, 800 + hd_widescreen_dx/2, 600);
-	} else {
-		dd_more_clip(dot[DOT_MTL].x,dot[DOT_MTL].y,dot[DOT_MBR].x,dot[DOT_MBR].y);
+	{
+		extern int x_offset, y_offset;
+		hd_highlight_all = (GetForegroundWindow() == mainwnd && (GetKeyState(VK_MENU) & 0x8000)) ? 1 : 0;
+		if (hd_widescreen || hd_modern_hud) {
+			dd_more_clip(-x_offset, -y_offset, XRES - x_offset, YRES - y_offset);
+		} else {
+			dd_more_clip(dot[DOT_MTL].x,dot[DOT_MTL].y,dot[DOT_MBR].x,dot[DOT_MBR].y);
+		}
+		hd_begin_world_pass(x_offset, y_offset);
 	}
-        { extern int x_offset; hd_begin_world_pass(x_offset); }
         display_game();
         hd_end_world_pass();
         dd_pop_clip();
 
         display_screen();
 
-        display_keys();
+	/* Poll clickable Modern HUD bar actions */
+	{
+		extern int display_help, display_quest;
+		int hud_act = hd_hud_poll_action();
+		if (hud_act >= 1 && hud_act <= 4) {
+			if (fkeyitem[hud_act - 1]) cmd_use_inv(fkeyitem[hud_act - 1]);
+		} else if (hud_act == 10) {
+			cmd_speed((pspeed + 1) % 3);
+		} else if (hud_act == 11) {
+			hd_drawer_mode = (hd_drawer_mode == 1) ? 0 : 1;
+		} else if (hud_act == 12) {
+			hd_drawer_mode = (hd_drawer_mode == 2) ? 0 : 2;
+		} else if (hud_act == 13) {
+			hd_smart_interact();
+		} else if (hud_act == 14) {
+			hd_show_overlay = !hd_show_overlay;
+		} else if (hud_act == 15) {
+			hd_chat_focused = 1;
+		} else if (hud_act == 16) {
+			hd_lock_type = 0;
+			hd_lock_cn = 0;
+		} else if (hud_act == 20) {
+			display_help = !display_help;
+			if (display_help) display_quest = 0;
+		} else if (hud_act == 21) {
+			display_quest = !display_quest;
+			if (display_quest) display_help = 0;
+		}
+	}
+
+	/* Sync Modern HUD stats, buffs & chat lines */
+	if (hd_modern_hud) {
+		extern int realtime;
+		int hh = 0, mm = 0, cn_self = map[mapmn(MAPDX/2, MAPDY/2)].cn;
+		int plv = (cn_self > 0 && cn_self < MAXCHARS) ? player[cn_self].level : exp2level(experience);
+		int clev = exp2level(experience), nlev = plv + 1;
+		int estep = level2exp(nlev) - experience;
+		int etot = level2exp(nlev) - level2exp(clev);
+		float exp_pct = (etot > 0) ? (1.0f - (float)max(0, min(estep, etot)) / (float)etot) : 0.0f;
+		int rnk = mil_rank(mil_exp);
+		const char *rname = (rnk >= 0 && rnk < 25) ? rankname[rnk] : "Warlord";
+		char clk_buf[16];
+		float bl_pct = 0.0f, fr_pct = 0.0f, po_pct = 0.0f;
+		int bl_sec = 0, fr_sec = 0, po_sec = 0, bn, bnr;
+
+		trans_date(realtime, &hh, &mm);
+		snprintf(clk_buf, sizeof(clk_buf), "%02d:%02d", hh, mm);
+		if (cn_self > 0) {
+			for (bn = 0; bn < 4; bn++) {
+				bnr = find_cn_ceffect(cn_self, bn);
+				if (bnr == -1) continue;
+				if (ceffect[bnr].generic.type == 9 && ceffect[bnr].bless.stop > tick) {
+					int dur = max(1, ceffect[bnr].bless.stop - ceffect[bnr].bless.start);
+					bl_sec = (ceffect[bnr].bless.stop - tick) / 24;
+					bl_pct = (float)(ceffect[bnr].bless.stop - tick) / (float)dur;
+				} else if (ceffect[bnr].generic.type == 11 && ceffect[bnr].freeze.stop > tick) {
+					int dur = max(1, ceffect[bnr].freeze.stop - ceffect[bnr].freeze.start);
+					fr_sec = (ceffect[bnr].freeze.stop - tick) / 24;
+					fr_pct = (float)(ceffect[bnr].freeze.stop - tick) / (float)dur;
+				} else if (ceffect[bnr].generic.type == 14 && ceffect[bnr].potion.stop > tick) {
+					int dur = max(1, ceffect[bnr].potion.stop - ceffect[bnr].potion.start);
+					po_sec = (ceffect[bnr].potion.stop - tick) / 24;
+					po_pct = (float)(ceffect[bnr].potion.stop - tick) / (float)dur;
+				}
+			}
+		}
+
+		hd_update_hud_state(
+			hp, max(1, value[0][V_HP]),
+			mana, max(1, value[0][V_MANA]),
+			lifeshield, max(1, value[0][V_HP]),
+			endurance, max(1, value[0][V_ENDURANCE]),
+			rage, plv, exp_pct, rname, gold, mirror, clk_buf, pspeed,
+			bl_pct, bl_sec, fr_pct, fr_sec, po_pct, po_sec,
+			con_cnt, con_name, cmdline,
+			fkeyitem[0], fkeyitem[1], fkeyitem[2], fkeyitem[3]
+		);
+		dd_sync_modern_chat();
+	}
+
+	display_keys();
 	if (show_look) display_look();
-	display_wear();
-	display_inventory();
-	if (con_cnt) display_container(); else display_skill();
-	display_scrollbars();
-	display_text();
-	display_gold();
-	display_mode();
-        display_selfspells();
-        display_exp();
-	display_military();
-        display_teleport();
-        display_color();
-        display_rage();
-        display_game_special();
-        display_tutor();
-        display_citem();		
+	if (!hd_modern_hud) {
+		display_wear();
+		display_inventory();
+		if (con_cnt) display_container(); else display_skill();
+		display_scrollbars();
+		display_text();
+		display_gold();
+		display_mode();
+		display_selfspells();
+		display_exp();
+		display_military();
+		display_rage();
+	} else {
+		extern int x_offset, y_offset;
+		int bx0, by0, bx1, by1, cx0, cy0, cx1, cy1, sx0, sy0, sx1, sy1;
+		hitsel[0] = 0;
+		gui_update_top_layout();
+		gui_get_modern_drawer_rects(&bx0, &by0, &bx1, &by1, &cx0, &cy0, &cx1, &cy1, &sx0, &sy0, &sx1, &sy1);
+
+		/* Unified Right-Hand Equipment & Bag Drawer */
+		if (hd_drawer_mode == 1 || con_cnt > 0) {
+			hd_draw_frosted_panel(bx0, by0, bx1, by1, "Equipment & Bag", x_offset, y_offset);
+			display_wear();
+			display_inventory();
+			display_gold();
+		}
+		/* Side-by-side Shop / Container Drawer when talking to merchant / depot / corpse */
+		if (con_cnt > 0) {
+			hd_draw_frosted_panel(cx0, cy0, cx1, cy1, con_name[0] ? con_name : "Container", x_offset, y_offset);
+			display_container();
+		} else if (hd_drawer_mode == 2) {
+			/* Top-Left Skills Drawer (well above bottom-left chat) */
+			hd_draw_frosted_panel(sx0, sy0, sx1, sy1, "Character Skills", x_offset, y_offset);
+			display_skill();
+		}
+		if (hd_drawer_mode != 0 || con_cnt > 0) {
+			display_scrollbars();
+		}
+	}
+	display_teleport();
+	display_color();
+	display_game_special();
+	display_tutor();
+	display_citem();		
 
 /*#ifdef DOSOUND
 	if (display_vc) sound_display();
 #endif*/
 
-        if (display_vc) {
-		dd_drawtext_fmt(650,5,0xffff,DD_SMALL|DD_FRAME,"Mirror %d",mirror);
-		dd_drawtext_fmt(650,15,0xffff,DD_SMALL|DD_LEFT|DD_FRAME,"skip=%3.0f%%",100.0*skip/tota);
-		dd_drawtext_fmt(650,25,0xffff,DD_SMALL|DD_LEFT|DD_FRAME,"idle=%3.0f%%",100.0*idle/tota);
-	} else dd_drawtext_fmt(650,15,0xffff,DD_SMALL|DD_FRAME,"Mirror %d",mirror);
+	if (!hd_modern_hud) {
+		extern int y_offset;
+		if (display_vc) {
+			dd_drawtext_fmt(650,5-y_offset,0xffff,DD_SMALL|DD_FRAME,"Mirror %d",mirror);
+			dd_drawtext_fmt(650,15-y_offset,0xffff,DD_SMALL|DD_LEFT|DD_FRAME,"skip=%3.0f%%",100.0*skip/tota);
+			dd_drawtext_fmt(650,25-y_offset,0xffff,DD_SMALL|DD_LEFT|DD_FRAME,"idle=%3.0f%%",100.0*idle/tota);
+		} else dd_drawtext_fmt(650,15-y_offset,0xffff,DD_SMALL|DD_FRAME,"Mirror %d",mirror);
+	}
 
 	//sprintf(perf_text,"idle=%03d%%, skip=%03d%%, vc=%3d/%.2fms, sb=%d, vm=%3d/%.2fms, sc=%3d sm=%.2fms, ap=%3d/%.2fms, np=%4d, tp=%4d/%.2fms, qs=%.2fms, bt=%.2fms, dg=%.2fms, ds=%.2fms, vi=%.2fms, im=%.2fms, tt=%.2fms",100*idle/tota,100*skip/tota,vc_cnt,vc_avg,sc_blits,vm_cnt,vm_avg,sc_cnt,sc_avg,ap_cnt,ap_avg,np_cnt,tp_cnt,tp_avg,qs_avg,bt_avg,dg_avg,ds_avg,vi_avg,im_avg,tt_avg);
 	sprintf(perf_text,"mem usage=%.2f/%.2fMB, %.2f/%.2fKBlocks",
@@ -1967,7 +2422,7 @@ static int get_near_button(int x, int y)
         int n=-1,ndist=1000000,dist;
         int scrx,scry,mapx,mapy;
 
-        if (x<-hd_widescreen_dx/2 || y<0 || x>=800+hd_widescreen_dx/2 || y>=YRES) return -1;
+        { extern int x_offset, y_offset; if (x < -x_offset || y < -y_offset || x >= XRES - x_offset || y >= 600) return -1; }
 
         for (b=0; b<MAX_BUT; b++) {
 
@@ -2242,6 +2697,11 @@ static void set_cmd_states(void)
         butsel=mapsel=itmsel=chrsel=invsel=weasel=consel=splsel=sklsel=telsel=helpsel=colsel=skl_look_sel=questsel=-1;
 
 	// hit teleport?
+	{ extern int x_offset, y_offset; if (hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) {
+		lcmd=CMD_NONE; rcmd=CMD_NONE;
+		set_cmd_cursor(CMD_NONE);
+		return;
+	} }
 	telsel=get_teleport(mousex,mousey);
 	if (telsel!=-1) butsel=BUT_TEL;
 
@@ -2280,24 +2740,50 @@ static void set_cmd_states(void)
 		}
 
 	}
-	if (mousex>=704 && mousex<=739 && mousey>=22 && mousey<=30) butsel=BUT_HELP;
-	if (mousex>=741 && mousex<=775 && mousey>=22 && mousey<=30) butsel=BUT_QUEST;
-	if (mousex>=704 && mousex<=723 && mousey>=7 && mousey<=18) butsel=BUT_EXIT;
-	if (mousex>=643 && mousex<=650 && mousey>=53 && mousey<=60) butsel=BUT_NOLOOK;
+	{
+		extern int x_offset, y_offset;
+		int top_my = mousey + y_offset;
+		int in_modern_drawer = 0;
+		if (!hd_modern_hud) {
+			if (mousex>=704 && mousex<=739 && top_my>=22 && top_my<=30) butsel=BUT_HELP;
+			if (mousex>=741 && mousex<=775 && top_my>=22 && top_my<=30) butsel=BUT_QUEST;
+			if (mousex>=704 && mousex<=723 && top_my>=7 && top_my<=18) butsel=BUT_EXIT;
+		} else {
+			int bx0, by0, bx1, by1, cx0, cy0, cx1, cy1, sx0, sy0, sx1, sy1;
+			gui_get_modern_drawer_rects(&bx0, &by0, &bx1, &by1, &cx0, &cy0, &cx1, &cy1, &sx0, &sy0, &sx1, &sy1);
+			if ((hd_drawer_mode == 1 || con_cnt > 0) && mousex >= bx0 && mousex <= bx1 && mousey >= by0 && mousey <= by1) in_modern_drawer = 1;
+			if (con_cnt > 0 && mousex >= cx0 && mousex <= cx1 && mousey >= cy0 && mousey <= cy1) in_modern_drawer = 1;
+			if (!con_cnt && hd_drawer_mode == 2 && mousex >= sx0 && mousex <= sx1 && mousey >= sy0 && mousey <= sy1) in_modern_drawer = 1;
+		}
+		if (show_look && mousex>=643 && mousex<=650 && mousey>=53 && mousey<=60) butsel=BUT_NOLOOK;
 
-        // hit map (unproject mouse through hardware camera zoom)
-        if (!hitsel[0] && butsel==-1 && ((mousex>=dot[DOT_MTL].x && mousey>=dot[DOT_MTL].y && mousex<dot[DOT_MBR].x && mousey<dot[DOT_MBR].y) || (hd_widescreen && (mousex<0 || mousex>=800) && mousex>=-hd_widescreen_dx/2 && mousex<800+hd_widescreen_dx/2 && mousey>=0 && mousey<600))) {
-                int wmx=mousex, wmy=mousey;
-                hd_unproject_world(mousex,mousey,&wmx,&wmy);
-                if (vk_char) chrsel=get_near_char(wmx,wmy);
-                if (chrsel==-1 && vk_item) itmsel=get_near_item(wmx,wmy,CMF_USE|CMF_TAKE,csprite);
-                if (chrsel==-1 && itmsel==-1 &&!vk_char && (!vk_item || csprite)) mapsel=get_near_ground(wmx,wmy);
+		// hit map (unproject mouse through hardware camera zoom)
+		if (!hitsel[0] && butsel==-1 && (
+			(hd_modern_hud && !in_modern_drawer && mousex>=-x_offset && mousex<XRES-x_offset && mousey>=-y_offset && mousey<YRES-y_offset) ||
+			(!hd_modern_hud && !hd_widescreen && mousex>=dot[DOT_MTL].x && mousey>=dot[DOT_MTL].y && mousex<dot[DOT_MBR].x && mousey<dot[DOT_MBR].y) ||
+			(!hd_modern_hud && hd_widescreen && mousex>=-x_offset && mousex<XRES-x_offset && mousey>=-y_offset && mousey<600 &&
+				!((mousex>=0 && mousex<800) && (top_my<39 || mousey>=437)))
+		)) {
+			int wmx=mousex, wmy=mousey;
+			hd_unproject_world(mousex,mousey,&wmx,&wmy);
+			if (vk_char) chrsel=get_near_char(wmx,wmy);
+			if (chrsel==-1 && vk_item) itmsel=get_near_item(wmx,wmy,CMF_USE|CMF_TAKE,csprite);
+			if (chrsel==-1 && itmsel==-1 &&!vk_char && (!vk_item || csprite)) mapsel=get_near_ground(wmx,wmy);
 
-                if (mapsel!=-1 || itmsel!=-1 || chrsel!=-1)  butsel=BUT_MAP;
-        }
+			if (mapsel!=-1 || itmsel!=-1 || chrsel!=-1)  butsel=BUT_MAP;
+		}
+	}
 
-        if (!hitsel[0] && butsel==-1) {
+        if (!hitsel[0] && butsel==-1 && (!hd_modern_hud || hd_drawer_mode != 0 || con_cnt > 0)) {
                 butsel=get_near_button(mousex,mousey);
+                if (hd_modern_hud && butsel != -1) {
+                        int allow = 0;
+                        if ((hd_drawer_mode == 1 || con_cnt > 0) && (butsel >= BUT_WEA_BEG && butsel <= BUT_WEA_END)) allow = 1;
+                        if ((hd_drawer_mode == 1 || con_cnt > 0) && ((butsel >= BUT_INV_BEG && butsel <= BUT_INV_END) || butsel == BUT_GLD || butsel == BUT_JNK || butsel == BUT_SCR_UP || butsel == BUT_SCR_TR || butsel == BUT_SCR_DW)) allow = 1;
+                        if (con_cnt > 0 && ((butsel >= BUT_CON_BEG && butsel <= BUT_CON_END) || butsel == BUT_SCL_UP || butsel == BUT_SCL_TR || butsel == BUT_SCL_DW)) allow = 1;
+                        if (!con_cnt && hd_drawer_mode == 2 && ((butsel >= BUT_SKL_BEG && butsel <= BUT_SKL_END) || butsel == BUT_SCL_UP || butsel == BUT_SCL_TR || butsel == BUT_SCL_DW)) allow = 1;
+                        if (!allow) butsel = -1;
+                }
 
                 // translate button
                 if (butsel>=BUT_INV_BEG && butsel<=BUT_INV_END) invsel=30+invoff*INVDX+butsel-BUT_INV_BEG;
@@ -3093,7 +3579,7 @@ void gui_keyproc(int wparam)
 
         switch(wparam) {
 
-		case VK_ESCAPE:         cmd_stop(); show_look=0; display_gfx=0; teleporter=0; show_tutor=0; display_help=0; display_quest=0; show_color=0; return;
+		case VK_ESCAPE:         cmd_stop(); show_look=0; display_gfx=0; teleporter=0; show_tutor=0; display_help=0; display_quest=0; show_color=0; hd_lock_type=0; hd_lock_cn=0; hd_drawer_mode=0; hd_chat_focused=0; return;
 		case VK_F1:            	if (fkeyitem[0]) exec_cmd(CMD_USE_FKEYITEM,0); return;
 		case VK_F2:            	if (fkeyitem[1]) exec_cmd(CMD_USE_FKEYITEM,1); return;
 		case VK_F3:            	if (fkeyitem[2]) exec_cmd(CMD_USE_FKEYITEM,2); return;
@@ -3319,6 +3805,33 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                                 if (wparam==VK_OEM_4) { sound_adjust_music_volume(-10); return 0; }
                                 if (wparam=='0' || wparam==VK_NUMPAD0) { hd_reset_zoom(); return 0; }
                                 if (wparam=='R') { hd_reload_shaders(); return 0; }
+                                if (wparam=='M') { hd_toggle_minimap(); return 0; }
+                                if (wparam=='P') { hd_toggle_photo_mode(); return 0; }
+                                if (wparam=='H') { hd_modern_hud = !hd_modern_hud; hd_drawer_mode = 0; hd_viewport_dirty = 1; return 0; }
+                                if (wparam=='I') { if (hd_modern_hud) hd_drawer_mode = (hd_drawer_mode == 1) ? 0 : 1; return 0; }
+                                if (wparam=='K') { if (hd_modern_hud) hd_drawer_mode = (hd_drawer_mode == 2) ? 0 : 2; return 0; }
+                                if (wparam=='E' || wparam==VK_SPACE) { hd_smart_interact(); return 0; }
+                        }
+                        if (wparam == VK_TAB && cmdline[0] == 0) {
+                                hd_cycle_target((GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
+                                return 0;
+                        }
+                        if (hd_action_keys && !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+                                if (wparam == VK_RETURN) {
+                                        if (!hd_chat_focused) {
+                                                hd_chat_focused = 1;
+                                                return 0;
+                                        }
+                                        /* Let WM_CHAR submit & unfocus */
+                                } else if (!hd_chat_focused) {
+                                        if (wparam == 'E' || wparam == VK_SPACE) { hd_smart_interact(); return 0; }
+                                        if (wparam == 'I') { if (hd_modern_hud) hd_drawer_mode = (hd_drawer_mode == 1) ? 0 : 1; return 0; }
+                                        if (wparam == 'K') { if (hd_modern_hud) hd_drawer_mode = (hd_drawer_mode == 2) ? 0 : 2; return 0; }
+                                        if (wparam == '1' && fkeyitem[0]) { exec_cmd(CMD_USE_FKEYITEM, 0); return 0; }
+                                        if (wparam == '2' && fkeyitem[1]) { exec_cmd(CMD_USE_FKEYITEM, 1); return 0; }
+                                        if (wparam == '3' && fkeyitem[2]) { exec_cmd(CMD_USE_FKEYITEM, 2); return 0; }
+                                        if (wparam == '4' && fkeyitem[3]) { exec_cmd(CMD_USE_FKEYITEM, 3); return 0; }
+                                }
                         }
 #ifdef EDITOR
                         if (editor) editor_keyproc(wparam);
@@ -3328,8 +3841,26 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			return 0;
 
 		case WM_CHAR:
-			if (!(lparam&(1u<<30))) 	// only process VM_CHAR if it is not the result of ALT-num
+			if (!(lparam&(1u<<30))) {	// only process WM_CHAR if it is not the result of ALT-num
+				if (wparam == 9 && cmdline[0] == 0) return 0; /* Tab cycles target when chat empty */
+				if (hd_action_keys) {
+					if (wparam == 13) {
+						if (hd_chat_focused) {
+							cmd_proc(13);
+							hd_chat_focused = 0;
+						}
+						return 0;
+					}
+					if (!hd_chat_focused) {
+						if (wparam == '/' || wparam == '#') {
+							hd_chat_focused = 1;
+							cmd_proc(wparam);
+						}
+						return 0;
+					}
+				}
 				cmd_proc(wparam);
+			}
 			return 0;
 
 		case WM_SYSCHAR:
@@ -3371,7 +3902,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         dd_window_to_logical((signed short int)LOWORD(lparam),(signed short int)HIWORD(lparam),&mousex,&mousey);
                         mousex -= x_offset;
                         mousey -= y_offset;
-                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 0)) return 0;
+                        if (hd_mouse_event(mousex + x_offset, mousey + y_offset, 0)) return 0;
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
 #endif
@@ -3392,7 +3923,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
                 case WM_LBUTTONDOWN:
-                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 1)) return 0;
+                        if (hd_mouse_event(mousex + x_offset, mousey + y_offset, 1)) return 0;
                         vk_lbut=1;			
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3411,6 +3942,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
                 case WM_RBUTTONUP:
+                        if (hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) { vk_rbut=0; return 0; }
                         vk_rbut=0;
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3420,6 +3952,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 
 
 		case WM_MBUTTONUP:
+			if (hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) { mdown=0; return 0; }
 			shift_override=0;
 			control_override=0;
 			mdown=0;
@@ -3431,7 +3964,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			}
 			// fall through intended
 		case WM_LBUTTONUP:
-                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 2)) return 0;
+                        if (hd_mouse_event(mousex + x_offset, mousey + y_offset, 2)) { vk_lbut=0; return 0; }
                         vk_lbut=0;			
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3451,6 +3984,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
                 case WM_RBUTTONDOWN:
+                        if (hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) return 0;
                         vk_rbut=1;
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3458,6 +3992,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
 		case WM_MOUSEWHEEL:
+			if (hd_show_overlay && hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) return 0;
 			if (!(short)(HIWORD(wparam))) return 0;
 			
 			delta+=(short)(HIWORD(wparam));
@@ -3468,7 +4003,8 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 				while (delta <= -120) { hd_adjust_zoom(-0.10f); delta += 120; }
 				return 0;
 			}
-			if (mousex >= 225 && mousex <= 630 && mousey >= 432 && mousey <= 596) {
+			if ((!hd_modern_hud && mousex >= 225 && mousex <= 630 && mousey >= 432 && mousey <= 596) ||
+			    (hd_modern_hud && (mousex + x_offset) >= 8 && (mousex + x_offset) <= 360 && (mousey + y_offset) >= YRES - 160)) {
 				while (delta >= 120) { dd_text_lineup(); delta -= 120; }
 				while (delta <= -120) { dd_text_linedown(); delta += 120; }
 				return 0;
@@ -3486,6 +4022,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
 		case WM_MBUTTONDOWN:
+			if (hd_overlay_captures_mouse(mousex + x_offset, mousey + y_offset)) return 0;
 			shift_override=special_tab[vk_special].shift_over;
 			control_override=special_tab[vk_special].control_over;
 			mdown=1;
@@ -3554,7 +4091,7 @@ int main_init(void)
         dot=xmalloc(MAX_DOT*sizeof(DOT),MEM_GUI);
         set_dot(DOT_TL          ,0      ,0      ,0);
         set_dot(DOT_BR          ,800    ,600   ,0);
-        set_dot(DOT_WEA         ,180    ,20     ,DOTF_H|DOTF_V);
+        { extern int y_offset; set_dot(DOT_WEA, 180, 20 - y_offset, DOTF_H|DOTF_V); }
         set_dot(DOT_INV         ,660    ,458    ,DOTF_H|DOTF_V);
         set_dot(DOT_CON         ,20     ,458    ,DOTF_H|DOTF_V);
         set_dot(DOT_SCL         ,160+5  ,0      ,DOTF_V);

@@ -12,8 +12,8 @@ pub const BMP_CELL: u32 = 16;
 pub const BMP_ATLAS_W: u32 = BMP_CELL * 16;
 pub const BMP_ATLAS_H: u32 = BMP_CELL * 8;
 
-pub const TTF_CELL_W: u32 = 32;
-pub const TTF_CELL_H: u32 = 36;
+pub const TTF_CELL_W: u32 = 48;
+pub const TTF_CELL_H: u32 = 52;
 pub const TTF_COLS: u32 = 16;
 pub const TTF_ROWS: u32 = 8;
 pub const TTF_ATLAS_W: u32 = TTF_CELL_W * TTF_COLS;
@@ -210,7 +210,7 @@ pub fn rasterize_ttf_atlas_face(face_name: &str, pixel_h: i32, bold: bool, logic
                         h: ch as u32,
                         off_x: base_x,
                         off_y: base_y,
-                        adv_x: (gm.gmCellIncX as f32).max(cw as f32 + 1.0),
+                        adv_x: if gm.gmCellIncX > 0 { gm.gmCellIncX as f32 } else { cw as f32 + 2.0 },
                     };
 
                     for gy in 0..ch {

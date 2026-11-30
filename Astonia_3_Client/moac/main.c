@@ -613,7 +613,12 @@ int parse_cmd(char *s)
                                 s++;
                                 dd_usesysmem=1;
                         }
-                        else if (tolower(s[0])=='w' && tolower(s[1])=='i' && tolower(s[2])=='d' && tolower(s[3])=='e') { // -wide 16:9 widescreen
+			else if (tolower(s[0])=='u' && tolower(s[1])=='l' && tolower(s[2])=='t' && tolower(s[3])=='r' && tolower(s[4])=='a' && tolower(s[5])=='w' && tolower(s[6])=='i' && tolower(s[7])=='d' && tolower(s[8])=='e') { // legacy alias -> Dynamic Native
+				s+=9;
+				hd_widescreen=1;
+				dd_windowed=1;
+			}
+                        else if (tolower(s[0])=='w' && tolower(s[1])=='i' && tolower(s[2])=='d' && tolower(s[3])=='e') { // -wide dynamic widescreen
                                 s+=4;
                                 hd_widescreen=1;
                                 dd_windowed=1;
@@ -744,20 +749,32 @@ int win_init(char *title, int width, int height)
         if (dd_windowed && editor) wnd=CreateWindowEx(0,"MAINWNDMOAC",title,WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,width+8,height+27,NULL,NULL,instance,NULL);
         else
 #endif                                                                                                                                // +6, +25
-        if (dd_windowed) {
-                RECT r={0,0,width*dd_scale,height*dd_scale};
-                int winw,winh,posx,posy;
-                DWORD style=WS_OVERLAPPEDWINDOW;
+	if (dd_windowed) {
+		int winw,winh,posx,posy;
+		DWORD style=WS_OVERLAPPEDWINDOW;
+		RECT wa={0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
+		SystemParametersInfo(SPI_GETWORKAREA,0,&wa,0);
 
-                AdjustWindowRect(&r,style,FALSE);
-                winw=r.right-r.left;
-                winh=r.bottom-r.top;
-                posx=(GetSystemMetrics(SM_CXSCREEN)-winw)/2;
-                posy=(GetSystemMetrics(SM_CYSCREEN)-winh)/2;
-                if (posx<0) posx=0;
-                if (posy<0) posy=0;
+		if (hd_widescreen != 0) {
+			/* Dynamic Native: open at ~80% of desktop work area, matching monitor aspect (16:9, 21:9, etc.) */
+			int waw=wa.right-wa.left;
+			int wah=wa.bottom-wa.top;
+			winw=(waw*4)/5;
+			winh=(wah*4)/5;
+			if (winw<1066) winw=(waw<1066)?waw:1066;
+			if (winh<640) winh=(wah<640)?wah:640;
+		} else {
+			RECT r={0,0,width*dd_scale,height*dd_scale};
+			AdjustWindowRect(&r,style,FALSE);
+			winw=r.right-r.left;
+			winh=r.bottom-r.top;
+		}
+		posx=wa.left+((wa.right-wa.left)-winw)/2;
+		posy=wa.top+((wa.bottom-wa.top)-winh)/2;
+		if (posx<wa.left) posx=wa.left;
+		if (posy<wa.top) posy=wa.top;
 
-                wnd=CreateWindowEx(0,"MAINWNDMOAC",title,style,posx,posy,winw,winh,NULL,NULL,instance,NULL);
+		wnd=CreateWindowEx(0,"MAINWNDMOAC",title,style,posx,posy,winw,winh,NULL,NULL,instance,NULL);
         } else {
                 int sw=GetSystemMetrics(SM_CXSCREEN);
                 int sh=GetSystemMetrics(SM_CYSCREEN);
@@ -1670,8 +1687,28 @@ int updater(void)
 extern int gfx_main(char cmd, int nr);
 #endif
 
+static LONG WINAPI moac_crash_filter(EXCEPTION_POINTERS *ep)
+{
+	FILE *f = fopen("moac_crash.log", "a");
+	if (f && ep && ep->ExceptionRecord) {
+		HMODULE hmod = NULL;
+		char modname[MAX_PATH] = "unknown";
+		void *addr = ep->ExceptionRecord->ExceptionAddress;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &hmod)) {
+			GetModuleFileNameA(hmod, modname, sizeof(modname));
+		}
+		fprintf(f, "CRASH: code=0x%08lX addr=%p mod=%s offset=0x%llX\n",
+			ep->ExceptionRecord->ExceptionCode, addr, modname,
+			hmod ? (unsigned long long)((ULONG_PTR)addr - (ULONG_PTR)hmod) : 0ULL);
+		fflush(f);
+		fclose(f);
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine, int nCmdShow)
 {
+	SetUnhandledExceptionFilter(moac_crash_filter);
         HWND hwnd;
         HANDLE mutex,mutex2;
         int ret;
@@ -1760,11 +1797,6 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                         case IDC_RES800:        
                         case IDC_RES800B:
                         default:                width=800; height=600; x_offset=y_offset=0; break;
-                }
-                if (hd_widescreen) {
-                        width=1066; height=600;
-                        hd_widescreen_dx=266;
-                        x_offset=133; y_offset=0;
                 }
                 x_max=x_offset+800;
                 y_max=y_offset+600;
@@ -1913,12 +1945,17 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                                 goto done;
                         }
 
-                        hd_login_get_result(
-                                username, (int)sizeof(username),
-                                password, (int)sizeof(password),
-                                srv_host, (int)sizeof(srv_host),
-                                &srv_port, &save_pwd, &dd_windowed, &hd_widescreen, &enable_sound
-                        );
+                        {
+                                int login_wide = hd_widescreen ? 1 : 0;
+                                hd_login_get_result(
+                                        username, (int)sizeof(username),
+                                        password, (int)sizeof(password),
+                                        srv_host, (int)sizeof(srv_host),
+                                        &srv_port, &save_pwd, &dd_windowed, &login_wide, &enable_sound
+                                );
+                                if (!login_wide) hd_widescreen = 0;
+                                else if (hd_widescreen == 0) hd_widescreen = 1;
+                        }
                         snprintf(launcher_server, sizeof(launcher_server), "%s:%d", srv_host, srv_port);
                         save_options();
                         x_max = x_offset + 800;
