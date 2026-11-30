@@ -9,6 +9,7 @@
 #include "main.h"
 #include "client.h"
 #include "dd.h"
+#include "hd_render.h"
 #include "resource.h"
 #include "sound.h"
 #include "gui.h"
@@ -610,6 +611,11 @@ int parse_cmd(char *s)
                         else if (tolower(*s)=='s') {  // -s use systemmemory
                                 s++;
                                 dd_usesysmem=1;
+                        }
+                        else if (tolower(s[0])=='w' && tolower(s[1])=='i' && tolower(s[2])=='d' && tolower(s[3])=='e') { // -wide 16:9 widescreen
+                                s+=4;
+                                hd_widescreen=1;
+                                dd_windowed=1;
                         }
                         else if (tolower(*s)=='w') {  // -w windowed mode
                                 s++;
@@ -1720,6 +1726,11 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                         case IDC_RES800B:
                         default:                width=800; height=600; x_offset=y_offset=0; break;
                 }
+                if (hd_widescreen) {
+                        width=1066; height=600;
+                        hd_widescreen_dx=266;
+                        x_offset=133; y_offset=0;
+                }
                 x_max=x_offset+800;
                 y_max=y_offset+600;
 
@@ -1798,7 +1809,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
         rrandomize();
 
         sprintf(buf,"Astonia 3 v%d.%d.%d",(VERSION>>16)&255,(VERSION>>8)&255,(VERSION)&255);
-        if (win_init(buf,800,600)==-1) {
+        if (win_init(buf,width,height)==-1) {
                 win_exit();
                 MessageBox(NULL,"Can't Create a Window.","Error",MB_APPLMODAL|MB_OK|MB_ICONSTOP);                
                 return -1;

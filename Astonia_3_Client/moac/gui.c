@@ -15,6 +15,7 @@
 #include "resource.h"
 #include "spell.h"
 #include "sound.h"
+#include "hd_render.h"
 
 // extern
 
@@ -1623,7 +1624,11 @@ static void display(void)
         }
 
         dd_push_clip();
-	dd_more_clip(dot[DOT_MTL].x,dot[DOT_MTL].y,dot[DOT_MBR].x,dot[DOT_MBR].y);
+	if (hd_widescreen) {
+		dd_more_clip(-hd_widescreen_dx/2, 0, 800 + hd_widescreen_dx/2, 600);
+	} else {
+		dd_more_clip(dot[DOT_MTL].x,dot[DOT_MTL].y,dot[DOT_MBR].x,dot[DOT_MBR].y);
+	}
         display_game();
         dd_pop_clip();
 
@@ -1955,7 +1960,7 @@ static int get_near_button(int x, int y)
         int n=-1,ndist=1000000,dist;
         int scrx,scry,mapx,mapy;
 
-        if (x<0 || y<0 || x>=XRES || y>=YRES) return -1;
+        if (x<-hd_widescreen_dx/2 || y<0 || x>=800+hd_widescreen_dx/2 || y>=YRES) return -1;
 
         for (b=0; b<MAX_BUT; b++) {
 
@@ -2268,7 +2273,7 @@ static void set_cmd_states(void)
 	if (mousex>=643 && mousex<=650 && mousey>=53 && mousey<=60) butsel=BUT_NOLOOK;
 
         // hit map
-        if (!hitsel[0] && butsel==-1 && mousex>=dot[DOT_MTL].x && mousey>=dot[DOT_MTL].y && mousex<dot[DOT_MBR].x && mousey<dot[DOT_MBR].y) {
+        if (!hitsel[0] && butsel==-1 && ((mousex>=dot[DOT_MTL].x && mousey>=dot[DOT_MTL].y && mousex<dot[DOT_MBR].x && mousey<dot[DOT_MBR].y) || (hd_widescreen && (mousex<0 || mousex>=800) && mousex>=-hd_widescreen_dx/2 && mousex<800+hd_widescreen_dx/2 && mousey>=0 && mousey<600))) {
                 if (vk_char) chrsel=get_near_char(mousex,mousey);
                 if (chrsel==-1 && vk_item) itmsel=get_near_item(mousex,mousey,CMF_USE|CMF_TAKE,csprite);
                 if (chrsel==-1 && itmsel==-1 &&!vk_char && (!vk_item || csprite)) mapsel=get_near_ground(mousex,mousey);
@@ -3197,9 +3202,41 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 	switch (msg) {
 		case    WM_SYSKEYDOWN:
                 case 	WM_KEYDOWN:
+                        if (wparam==VK_F6) {
+                                hd_interp_enabled = !hd_interp_enabled;
+                                if (!hd_interp_enabled) hd_subtick_alpha = 0.0f;
+                                return 0;
+                        }
+                        if (wparam==VK_F7) {
+                                hd_show_fps = !hd_show_fps;
+                                return 0;
+                        }
+                        if (wparam==VK_F8) {
+                                hd_fonts_enabled = !hd_fonts_enabled;
+                                return 0;
+                        }
+                        if (wparam==VK_F9) {
+                                dd_toggle_widescreen();
+                                return 0;
+                        }
+                        if (wparam==VK_F10) {
+                                hd_sprites_enabled = !hd_sprites_enabled;
+                                hd_invalidate_all_sprites();
+                                return 0;
+                        }
                         if (wparam==VK_F11 || (wparam==VK_RETURN && (GetKeyState(VK_MENU)&0x8000))) {
                                 dd_toggle_fullscreen();
                                 return 0;
+                        }
+                        if (wparam==VK_F12) {
+                                hd_show_overlay = !hd_show_overlay;
+                                return 0;
+                        }
+                        if (GetKeyState(VK_CONTROL) & 0x8000) {
+                                if (wparam==VK_OEM_PLUS || wparam==VK_ADD) { sound_adjust_sfx_volume(10); return 0; }
+                                if (wparam==VK_OEM_MINUS || wparam==VK_SUBTRACT) { sound_adjust_sfx_volume(-10); return 0; }
+                                if (wparam==VK_OEM_6) { sound_adjust_music_volume(10); return 0; }
+                                if (wparam==VK_OEM_4) { sound_adjust_music_volume(-10); return 0; }
                         }
 #ifdef EDITOR
                         if (editor) editor_keyproc(wparam);
@@ -3243,16 +3280,18 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 
                 case WM_MOUSEMOVE:
                         dd_window_to_logical((signed short int)LOWORD(lparam),(signed short int)HIWORD(lparam),&mousex,&mousey);
+                        mousex -= x_offset;
+                        mousey -= y_offset;
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
 #endif
 
                         if (capbut!=-1) {
-                                if (mousex!=XRES/2 || mousey!=YRES/2) {
+                                if (mousex!=400 || mousey!=300) {
                                         POINT p;
-                                        mousedx+=mousex-(XRES/2);
-                                        mousedy+=mousey-(YRES/2);
-                                        dd_logical_to_window(XRES/2,YRES/2,(int*)&p.x,(int*)&p.y);
+                                        mousedx+=mousex-400;
+                                        mousedy+=mousey-300;
+                                        dd_logical_to_window(400+x_offset,300+y_offset,(int*)&p.x,(int*)&p.y);
                                         ClientToScreen(wnd,&p);
                                         SetCursorPos(p.x,p.y);
                                 }
@@ -3308,7 +3347,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         if (capbut!=-1) {
                                 POINT p;
                                 // ClipCursor(NULL);
-                                p.x=but[capbut].x+x_offset; p.y=but[capbut].y+y_offset; ClientToScreen(wnd,&p);
+                                dd_logical_to_window(but[capbut].x+x_offset,but[capbut].y+y_offset,(int*)&p.x,(int*)&p.y); ClientToScreen(wnd,&p);
                                 SetCursorPos(p.x,p.y);
                                 ReleaseCapture();
                                 ShowCursor(1);
@@ -3330,6 +3369,13 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			if (!(short)(HIWORD(wparam))) return 0;
 			
 			delta+=(short)(HIWORD(wparam));
+
+			/* Context-aware mouse wheel: scroll chat log when hovering chat box */
+			if (mousex >= 225 && mousex <= 630 && mousey >= 432 && mousey <= 596) {
+				while (delta >= 120) { dd_text_lineup(); delta -= 120; }
+				while (delta <= -120) { dd_text_linedown(); delta += 120; }
+				return 0;
+			}
 
 			while (delta>=120) { vk_special_inc(); delta-=120; }
 			while (delta<=-120) { vk_special_dec(); delta+=120; }
@@ -3497,21 +3543,63 @@ void main_exit(void)
 void flip_at(unsigned int t)
 {
 	MSG msg;
-        unsigned int tnow;
+	unsigned int tnow, last_render;
+	LARGE_INTEGER qpc_freq, qpc_start, qpc_now;
+	double tick_ms = (double)MPT;
 
-        do {
-                while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
+	/* Present the base tick frame immediately */
+	dd_flip();
+
+	if (!hd_interp_enabled || sockstate != 4) {
+		hd_subtick_alpha = 0.0f;
+		do {
+			while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
+				TranslateMessage(&msg);
+				DispatchMessage(&msg);
+			}
+			tnow = GetTickCount();
+			if (t > tnow) Sleep(1);
+#ifdef DOSOUND
+			sound_mood();
+#endif
+		} while (t > tnow && !quit);
+		return;
+	}
+
+	QueryPerformanceFrequency(&qpc_freq);
+	QueryPerformanceCounter(&qpc_start);
+	last_render = GetTickCount();
+
+	/* Smooth 60-120 FPS sub-tick interpolation between 24Hz server ticks */
+	while (!quit) {
+		while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
 			TranslateMessage(&msg);
 			DispatchMessage(&msg);
 		}
-		tnow=GetTickCount();
-		Sleep(1);
+		tnow = GetTickCount();
+		if (tnow >= t) break;
+
+		if (tnow - last_render >= 8) {
+			double elapsed_ms;
+			QueryPerformanceCounter(&qpc_now);
+			elapsed_ms = (double)(qpc_now.QuadPart - qpc_start.QuadPart) * 1000.0 / (double)qpc_freq.QuadPart;
+			hd_subtick_alpha = (float)(elapsed_ms / tick_ms);
+			if (hd_subtick_alpha < 0.0f) hd_subtick_alpha = 0.0f;
+			if (hd_subtick_alpha > 0.98f) hd_subtick_alpha = 0.98f;
+
+			set_cmd_states();
+			display();
+			dd_flip();
+			last_render = tnow;
+		} else {
+			Sleep(1);
+		}
 #ifdef DOSOUND
 		sound_mood();
 #endif
-	} while (t>tnow);
+	}
 
-        dd_flip();	
+	hd_subtick_alpha = 0.0f;
 }
 
 unsigned int nextframe;

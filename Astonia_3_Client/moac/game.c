@@ -8,6 +8,7 @@
 #include "dd.h"
 #include "client.h"
 #include "sprite.h"
+#include "hd_render.h"
 #include "gui.h"
 #include "spell.h"
 #include "edit.h"
@@ -901,6 +902,7 @@ static int trans_x(int frx,int fry,int tox,int toy,int step,int start)
 
 	x+=dx*(tick-start);
 	y+=dy*(tick-start);
+	if (hd_interp_enabled) { x+=(int)(dx*hd_subtick_alpha); y+=(int)(dy*hd_subtick_alpha); }
 
 	x-=(originx-DIST)*1024;
 	y-=(originy-DIST)*1024;
@@ -923,6 +925,7 @@ static int trans_y(int frx,int fry,int tox,int toy,int step,int start)
 
 	x+=dx*(tick-start);
 	y+=dy*(tick-start);
+	if (hd_interp_enabled) { x+=(int)(dx*hd_subtick_alpha); y+=(int)(dy*hd_subtick_alpha); }
 
 	x-=(originx-DIST)*1024;
 	y-=(originy-DIST)*1024;

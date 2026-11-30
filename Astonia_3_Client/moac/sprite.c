@@ -1,9 +1,12 @@
 #define ISCLIENT
 #include "main.h"
 #include "client.h"
+#include "hd_render.h"
 #include "sprite.h"
 
+#ifndef NULL
 #define NULL	((void*)0)
+#endif
 		
 #define min(a,b) ((a) < (b) ? (a) : (b))
 #define max(a,b) ((a) > (b) ? (a) : (b))
@@ -2454,8 +2457,10 @@ void trans_csprite(int mn, struct map *cmap, int attick)
 	}
 
         if (cmap[mn].duration && cmap[mn].action==1) {
-                cmap[mn].xadd=20*(cmap[mn].step)*dirxadd[cmap[mn].dir-1]/cmap[mn].duration;
-                cmap[mn].yadd=10*(cmap[mn].step)*diryadd[cmap[mn].dir-1]/cmap[mn].duration;
+                float fstep = (float)cmap[mn].step + (hd_interp_enabled ? hd_subtick_alpha : 0.0f);
+                if (fstep > (float)cmap[mn].duration) fstep = (float)cmap[mn].duration;
+                cmap[mn].xadd = (char)(int)floorf(20.0f * fstep * (float)dirxadd[cmap[mn].dir-1] / (float)cmap[mn].duration + 0.5f);
+                cmap[mn].yadd = (char)(int)floorf(10.0f * fstep * (float)diryadd[cmap[mn].dir-1] / (float)cmap[mn].duration + 0.5f);
         }
         else {
                 cmap[mn].xadd=0;

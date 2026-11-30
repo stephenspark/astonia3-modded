@@ -17,6 +17,7 @@
 #include "main.h"
 #include "client.h"
 #include "sound.h"
+#include "hd_render.h"
 
 int display_gfx=0,display_time=0;
 
@@ -392,7 +393,21 @@ void sv_setval(unsigned char *buf,int nr)
 
 void sv_sethp(unsigned char *buf)
 {
-        hp=*(short*)(buf+1);
+        {
+                int new_hp = *(short*)(buf+1);
+                if (hp > 0 && new_hp != hp) {
+                        int diff = new_hp - hp;
+                        char pbuf[48];
+                        if (diff < 0) {
+                                snprintf(pbuf, sizeof(pbuf), "%d HP", diff);
+                                hd_spawn_popup(pbuf, 255, 90, 90, 400 + hd_widescreen_dx / 2, 252);
+                        } else if (diff >= 5) {
+                                snprintf(pbuf, sizeof(pbuf), "+%d HP", diff);
+                                hd_spawn_popup(pbuf, 100, 255, 130, 400 + hd_widescreen_dx / 2, 252);
+                        }
+                }
+                hp = new_hp;
+        }
 }
 
 void sv_endurance(unsigned char *buf)
@@ -807,7 +822,13 @@ void sv_cprice(unsigned char *buf)
 
 void sv_gold(unsigned char *buf)
 {
-        gold=*(unsigned int*)(buf+1);
+        unsigned int new_gold = *(unsigned int*)(buf+1);
+        if (gold > 0 && new_gold > gold) {
+                char pbuf[48];
+                snprintf(pbuf, sizeof(pbuf), "+%ug", new_gold - gold);
+                hd_spawn_popup(pbuf, 255, 215, 70, 400 + hd_widescreen_dx / 2, 235);
+        }
+        gold = new_gold;
 }
 
 void sv_concnt(unsigned char *buf)
@@ -827,8 +848,14 @@ void sv_contype(unsigned char *buf)
 
 void sv_exp(unsigned char *buf)
 {
-        experience=*(unsigned long*)(buf+1);        
-        update_skltab=1;
+        unsigned long new_exp = *(unsigned long*)(buf+1);
+        if (experience > 0 && new_exp > experience) {
+                char pbuf[48];
+                snprintf(pbuf, sizeof(pbuf), "+%lu XP", new_exp - experience);
+                hd_spawn_popup(pbuf, 110, 235, 255, 400 + hd_widescreen_dx / 2, 218);
+        }
+        experience = new_exp;
+        update_skltab = 1;
 }
 
 void sv_exp_used(unsigned char *buf)
@@ -896,6 +923,9 @@ void sv_server(unsigned char *buf)
         //note("got change server");
         change_area=1;
         target_port=*(unsigned short*)(buf+5);
+        if (target_port >= 5556 && target_port <= 5599) {
+                sound_set_area_music(target_port - 5555);
+        }
 
 #ifndef DEVELOPER
         if (!developer_server) target_server=base_server+((*(unsigned int*)(buf+1))-((212<<24)|(202<<16)|(240<<8)|(67<<0)));
