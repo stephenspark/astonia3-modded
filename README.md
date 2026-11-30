@@ -25,13 +25,15 @@ All core multipliers are **env-var configurable at runtime** (defaults in [Aston
 - **Auto-VIP (`AUTO_VIP=1`)** granted on login so Arch-Mage/Gatekeeper trials, Orbs, multi-professions, and Random Dungeon shrines are unlocked out of the box
 - **Macro Daemon disabled** ([Astonia_3_Server/base.c](Astonia_3_Server/base.c))
 
-### Modern 64-Bit Windows Client (MSVC + CMake + SDL2)
+### Modern 64-Bit Windows Client & HD Remaster (MSVC + CMake + SDL2)
 - **Borland C++ 5.5 retired**: builds natively as a standalone 64-bit Windows executable via MSVC + CMake + Ninja ([Astonia_3_Client/moac/CMakeLists.txt](Astonia_3_Client/moac/CMakeLists.txt), [build_client.bat](build_client.bat)) with statically linked modern `zlib`, `libpng`, and `SDL2`.
-- **DirectDraw 7 → SDL2 GPU renderer** ([Astonia_3_Client/moac/dd.c](Astonia_3_Client/moac/dd.c)): uploads the RGB565 backbuffer to a hardware-accelerated SDL2 texture with automatic crisp integer nearest-neighbor scaling or smooth aspect-preserving scaling on arbitrary window resize/maximize, plus **`F11` / `Alt+Enter`** borderless fullscreen toggle and zero Alt-Tab lost-surface glitches.
-- **DirectSound → SDL2 audio** ([Astonia_3_Client/moac/sound.c](Astonia_3_Client/moac/sound.c)): 32-voice stereo SDL2 mixer with in-memory `sound.pak` caching and DirectSound-compatible volume/pan curves.
-- **`TCP_NODELAY`** enabled on both server and client sockets to eliminate Nagle + Delayed ACK stalls.
-- **500ms dial-up jitter buffer removed**: shrunk the client's 12-tick receive buffer in `gui.c` down to 0–1 ticks (~41ms).
-- **1ms Windows timer precision** (`timeBeginPeriod(1)`) and removed the `Sleep(100)` unfocused Alt-Tab throttle.
+- **32-bit True-Color SDL2 GPU renderer** ([Astonia_3_Client/moac/hd_render.c](Astonia_3_Client/moac/hd_render.c), [Astonia_3_Client/moac/dd.c](Astonia_3_Client/moac/dd.c)): renders every sprite and primitive directly as 32-bit RGBA8888 GPU textures with real-time 2× edge-aware upscaling, automatic `gfx_hd/` HD PNG override loading (with dynamic lighting & player dye transfer), crisp aspect-preserving resize/maximize, and zero Alt-Tab lost-surface glitches.
+- **GPU Font Atlas**: renders the classic pixel-crisp Astonia bitmap font on the GPU by default, with an optional antialiased TrueType font toggle (`F8`).
+- **60–120 FPS Sub-Tick Interpolation**: decouples frame pacing from the 24 Hz server simulation in `gui.c`, `sprite.c`, and `game.c`, smoothing character movement, camera tracking, and spell projectiles (`F6`, plus live FPS pill on `F7`).
+- **True 16:9 Widescreen Viewport & Modern QoL**: expandable `1066×600` widescreen world viewport (`F9` or `-wide`) with full-height side wings and world picking while keeping the classic HUD centered; context-aware mouse-wheel chat scrolling; floating XP/Gold/HP popups; and an in-game **Remaster Settings** overlay (`F12`).
+- **HD Audio & Ambient Music** ([Astonia_3_Client/moac/sound.c](Astonia_3_Client/moac/sound.c)): 32-voice stereo SDL2 mixer with automatic `sfx_hd/%03d.wav` high-res WAV overrides, per-area looping ambient music (`music/area_<id>.wav` → `music/default.wav`), and independent SFX/Music volume hotkeys (`Ctrl +/-`, `Ctrl [/]`).
+- **HD Asset Upconversion Pipeline** ([Astonia_3_Client/moac/pak_tool.c](Astonia_3_Client/moac/pak_tool.c), [upscale_assets.ps1](upscale_assets.ps1)): extracts all 49,401 sprites from `gfx/*.pak` and all 50 SFX from `sound.pak`, and batch-upscales sprites into `Astonia_3_Client/gfx_hd/` using either the fast built-in 2× edge-aware upscaler (`-Mode fast`) or GPU-accelerated **Real-ESRGAN** via Vulkan (`-Mode ai`).
+- **`TCP_NODELAY` & low-latency networking**: enabled on both server and client sockets, 500ms dial-up jitter buffer removed (shrunk to 0–1 ticks / ~41ms), 1ms Windows timer precision (`timeBeginPeriod(1)`), and removed unfocused Alt-Tab throttle.
 - Pre-configured to connect to `127.0.0.1` in developer (`NO_UPDATE`) mode.
 
 ---
@@ -79,15 +81,43 @@ Override defaults in `docker-compose.yml` or a `.env` file (restart the `server`
 ## Quick Start: Building & Running the Client (Windows)
 
 1. **Prerequisites**: Visual Studio 2019+ (or Visual Studio Build Tools with the C++ desktop workload & CMake component).
-2. **Build `moac.exe`**:
+2. **Build `moac.exe` & `pak_tool.exe`**:
    ```powershell
    .\build_client.bat
    ```
-   CMake automatically fetches and statically links `zlib`, `libpng`, and `SDL2`, producing a single standalone 64-bit `Astonia_3_Client\moac\moac.exe`.
-3. **Play**:
+   CMake automatically fetches and statically links `zlib`, `libpng`, and `SDL2`, producing standalone 64-bit `Astonia_3_Client\moac\moac.exe` and `Astonia_3_Client\moac\pak_tool.exe`.
+3. **(Optional) Batch-Upscale Art Assets to `Astonia_3_Client\gfx_hd\`**:
+   ```powershell
+   # Fast 2x edge-aware upscaling of all 49,401 sprites (~1 min on CPU)
+   .\upscale_assets.ps1 -Mode fast
+
+   # AI GPU 2x/4x upscaling via Real-ESRGAN (Vulkan, recommended on RTX/Radeon GPUs)
+   .\upscale_assets.ps1 -Mode ai
+   ```
+   *(Even without pre-generated `gfx_hd/` PNGs, the 32-bit GPU renderer applies real-time 2× edge-aware upscaling automatically.)*
+4. **Play**:
    - Double-click **[play.bat](play.bat)** for centered, resizable `800×600` windowed mode (`moac.exe -w -s`).
    - Double-click **[play_2x.bat](play_2x.bat)** for crisp `1600×1200` 2× scaled windowed mode (`moac.exe -w -s -2`).
-   - Press **`F11`** or **`Alt+Enter`** at any time to toggle borderless fullscreen.
+   - Double-click **[play_wide.bat](play_wide.bat)** for true 16:9 `1066×600` widescreen windowed mode (`moac.exe -w -s -wide`).
+
+### In-Game Remaster Hotkeys
+| Key | Action |
+|---|---|
+| `F6` | Toggle 60–120 FPS sub-tick interpolation (ON/OFF) |
+| `F7` | Toggle live FPS & renderer pill |
+| `F8` | Toggle classic bitmap fonts (default) vs TrueType fonts |
+| `F9` | Toggle 16:9 Widescreen (`1066×600`) vs Classic `4:3` (`800×600`) |
+| `F10` | Toggle HD Upscale & `gfx_hd/` overrides (live A/B comparison) |
+| `F11` / `Alt+Enter` | Toggle borderless fullscreen |
+| `F12` | Toggle in-game Remaster Settings overlay |
+| `Ctrl + =` / `Ctrl + -` | Increase / decrease SFX volume |
+| `Ctrl + ]` / `Ctrl + [` | Increase / decrease Music volume |
+| `Mouse Wheel` (over chat) | Scroll chat log up / down |
+
+### Custom Asset Override Folders
+- **HD Sprites**: `Astonia_3_Client/gfx_hd/<bucket>/<sprite_id>.png` (32-bit RGBA PNG at 2× or 4× resolution; bucket = `floor(sprite_id / 1000)`)
+- **HD Sound Effects**: `Astonia_3_Client/sfx_hd/%03d.wav` (e.g. `001.wav`..`050.wav`; run `pak_tool.exe extract-sfx Astonia_3_Client\moac\sound.pak Astonia_3_Client\sfx_raw` to inspect originals)
+- **Ambient Area Music**: `Astonia_3_Client/music/area_<id>.wav` (falls back to `Astonia_3_Client/music/default.wav`)
 
 ---
 
