@@ -25,13 +25,17 @@ All core multipliers are **env-var configurable at runtime** (defaults in [Aston
 - **Auto-VIP (`AUTO_VIP=1`)** granted on login so Arch-Mage/Gatekeeper trials, Orbs, multi-professions, and Random Dungeon shrines are unlocked out of the box
 - **Macro Daemon disabled** ([Astonia_3_Server/base.c](Astonia_3_Server/base.c))
 
-### Modern 64-Bit Windows Client & HD Remaster (MSVC + CMake + SDL2)
-- **Borland C++ 5.5 retired**: builds natively as a standalone 64-bit Windows executable via MSVC + CMake + Ninja ([Astonia_3_Client/moac/CMakeLists.txt](Astonia_3_Client/moac/CMakeLists.txt), [build_client.bat](build_client.bat)) with statically linked modern `zlib`, `libpng`, and `SDL2`.
-- **32-bit True-Color SDL2 GPU renderer** ([Astonia_3_Client/moac/hd_render.c](Astonia_3_Client/moac/hd_render.c), [Astonia_3_Client/moac/dd.c](Astonia_3_Client/moac/dd.c)): renders every sprite and primitive directly as 32-bit RGBA8888 GPU textures with real-time 2× edge-aware upscaling, automatic `gfx_hd/` HD PNG override loading (with dynamic lighting & player dye transfer), crisp aspect-preserving resize/maximize, and zero Alt-Tab lost-surface glitches.
-- **GPU Font Atlas**: renders the classic pixel-crisp Astonia bitmap font on the GPU by default, with an optional antialiased TrueType font toggle (`F8`).
-- **60–120 FPS Sub-Tick Interpolation**: decouples frame pacing from the 24 Hz server simulation in `gui.c`, `sprite.c`, and `game.c`, smoothing character movement, camera tracking, and spell projectiles (`F6`, plus live FPS pill on `F7`).
-- **True 16:9 Widescreen Viewport & Modern QoL**: expandable `1066×600` widescreen world viewport (`F9` or `-wide`) backed by an expanded **`DIST=36` (`73×73`)** server & client visibility radius (`OBUFSIZE=65536`) for full edge-to-edge tile coverage with zero black borders, full-height side wings with world picking while keeping the classic HUD centered, context-aware mouse-wheel chat scrolling, floating XP/Gold/HP popups, and an in-game **Remaster Settings** overlay (`F12`).
-- **HD Audio & Ambient Music** ([Astonia_3_Client/moac/sound.c](Astonia_3_Client/moac/sound.c)): 32-voice stereo SDL2 mixer with automatic `sfx_hd/%03d.wav` high-res WAV overrides, per-area looping ambient music (`music/area_<id>.wav` → `music/default.wav`), and independent SFX/Music volume hotkeys (`Ctrl +/-`, `Ctrl [/]`).
+### Modern 64-Bit Windows Client & Rust `wgpu` HD Remaster (MSVC + CMake + Rust)
+- **Borland C++ 5.5 & SDL2 retired**: builds natively as a standalone 64-bit Windows executable via MSVC + CMake + Ninja + Cargo ([Astonia_3_Client/moac/CMakeLists.txt](Astonia_3_Client/moac/CMakeLists.txt), [Astonia_3_Client/render_rs/Cargo.toml](Astonia_3_Client/render_rs/Cargo.toml), [build_client.bat](build_client.bat)) with statically linked `zlib`, `libpng`, and `astonia_render.lib`.
+- **Rust `wgpu` + WGSL HDR Shader Engine** ([Astonia_3_Client/render_rs/src/renderer.rs](Astonia_3_Client/render_rs/src/renderer.rs), [Astonia_3_Client/render_rs/src/shaders.wgsl](Astonia_3_Client/render_rs/src/shaders.wgsl)): attaches directly to the Win32 `HWND` over native **Vulkan / DirectX 12** with a multi-pass `Rgba16Float` HDR pipeline:
+  - Batched 32-bit RGBA8888 GPU sprite rendering with automatic `gfx_hd/` HD PNG overrides (bilinear high-frequency detail transfer preserving rich color even in dark shadows) and built-in real-time 2× edge-aware upscaling (`F10`).
+  - **Dynamic Colored Point Lights (up to 64/frame)** for fireballs, explosions, lightning strikes, magic shields, and a personal lantern aura, plus a rich moonlit shadow tint curve.
+  - **Animated Environmental Shaders & GPU Particles** ([particles.rs](Astonia_3_Client/render_rs/src/particles.rs)): real-time water ripples/specular caustics, underwater distortion (`CMF_UNDERWATER`), pulsing lava glow, ambient fireflies/dungeon dust motes, and spell-impact spark bursts.
+  - **Soft Elliptical Contact Shadows** under characters/NPCs + **float sub-pixel camera panning** at 60–120 FPS.
+  - **Separable HDR Bloom** + **AMD FidelityFX CAS** sharpening + subtle vignette & soft ACES tone mapping (`F5` cycles Full / CAS Only / Raw).
+  - **Live WGSL Shader Hot-Reload (`Ctrl + R`)** & **Interactive Clickable/Draggable `F12` Tuning Panel** (sliders for Bloom, CAS, Point Lights, Moonlit Tint, Zoom, SFX/Music Volume, and Spatial Reverb) + live **XP/hr & Gold/hr** HUD pill.
+  - **Hardware Camera Zoom** (`Ctrl + Mouse Wheel` `0.75×`–`2.0×`, `Ctrl + 0` reset) with zoom-aware world mouse picking while keeping the HUD crisp at 1:1.
+- **Pure-Rust WASAPI Audio & Spatial Reverb DSP** ([Astonia_3_Client/render_rs/src/audio.rs](Astonia_3_Client/render_rs/src/audio.rs)): 32-voice stereo `cpal` WASAPI mixer with pure-Rust **Schroeder stereo reverb** (automatically sensing indoor/dungeon vs outdoor acoustics), `sfx_hd/%03d.wav` overrides, `sound.pak` fallback, and smoothly crossfaded per-area looping music (`music/area_<id>.wav` → `music/default.wav`).
 - **HD Asset Upconversion Pipeline** ([Astonia_3_Client/moac/pak_tool.c](Astonia_3_Client/moac/pak_tool.c), [upscale_assets.ps1](upscale_assets.ps1)): extracts all 49,401 sprites from `gfx/*.pak` and all 50 SFX from `sound.pak`, and batch-upscales sprites into `Astonia_3_Client/gfx_hd/` using either the fast built-in 2× edge-aware upscaler (`-Mode fast`) or GPU-accelerated **Real-ESRGAN** via Vulkan (`-Mode ai`).
 - **`TCP_NODELAY` & low-latency networking**: enabled on both server and client sockets, 500ms dial-up jitter buffer removed (shrunk to 0–1 ticks / ~41ms), 1ms Windows timer precision (`timeBeginPeriod(1)`), and removed unfocused Alt-Tab throttle.
 - Pre-configured to connect to `127.0.0.1` in developer (`NO_UPDATE`) mode.
@@ -80,12 +84,12 @@ Override defaults in `docker-compose.yml` or a `.env` file (restart the `server`
 
 ## Quick Start: Building & Running the Client (Windows)
 
-1. **Prerequisites**: Visual Studio 2019+ (or Visual Studio Build Tools with the C++ desktop workload & CMake component).
+1. **Prerequisites**: Visual Studio 2019+ (or Visual Studio Build Tools with C++ & CMake) and **Rust (`cargo` / `rustc`)**.
 2. **Build `moac.exe` & `pak_tool.exe`**:
    ```powershell
    .\build_client.bat
    ```
-   CMake automatically fetches and statically links `zlib`, `libpng`, and `SDL2`, producing standalone 64-bit `Astonia_3_Client\moac\moac.exe` and `Astonia_3_Client\moac\pak_tool.exe`.
+   Builds `astonia_render.lib` (Rust `wgpu` + `cpal`) via Cargo and statically links it alongside `zlib` and `libpng` into standalone 64-bit `Astonia_3_Client\moac\moac.exe` and `pak_tool.exe`.
 3. **(Optional) Batch-Upscale Art Assets to `Astonia_3_Client\gfx_hd\`**:
    ```powershell
    # Fast 2x edge-aware upscaling of all 49,401 sprites (~1 min on CPU)
@@ -103,13 +107,17 @@ Override defaults in `docker-compose.yml` or a `.env` file (restart the `server`
 ### In-Game Remaster Hotkeys
 | Key | Action |
 |---|---|
+| `F5` | Cycle Shader Post-FX (`Full: HDR Bloom + CAS + Vignette` → `CAS Only` → `OFF`) |
 | `F6` | Toggle 60–120 FPS sub-tick interpolation (ON/OFF) |
-| `F7` | Toggle live FPS & renderer pill |
+| `F7` | Toggle live FPS, GPU backend & zoom pill |
 | `F8` | Toggle classic bitmap fonts (default) vs TrueType fonts |
 | `F9` | Toggle 16:9 Widescreen (`1066×600`) vs Classic `4:3` (`800×600`) |
 | `F10` | Toggle HD Upscale & `gfx_hd/` overrides (live A/B comparison) |
 | `F11` / `Alt+Enter` | Toggle borderless fullscreen |
-| `F12` | Toggle in-game Remaster Settings overlay |
+| `F12` | Toggle interactive clickable/draggable Remaster & Shader Tuning panel |
+| `Ctrl + R` | Live hot-reload `shaders.wgsl` from disk without restarting |
+| `Ctrl + Mouse Wheel` | Hardware camera zoom (`0.75×`–`2.0×`) |
+| `Ctrl + 0` | Reset camera zoom to `1.00×` |
 | `Ctrl + =` / `Ctrl + -` | Increase / decrease SFX volume |
 | `Ctrl + ]` / `Ctrl + [` | Increase / decrease Music volume |
 | `Mouse Wheel` (over chat) | Scroll chat log up / down |
