@@ -41,6 +41,7 @@ impl Rect {
 
 pub struct LoginLayout {
     pub card: Rect,
+    pub banner: Rect,
     pub ix: f32,
     pub inner_w: f32,
     pub profiles_y: f32,
@@ -52,7 +53,6 @@ pub struct LoginLayout {
     pub btn_widescreen: Rect,
     pub btn_sound: Rect,
     pub btn_save_pwd: Rect,
-    pub quality_bar: Rect,
     pub status_y: f32,
     pub btn_play: Rect,
     pub btn_quit: Rect,
@@ -60,32 +60,32 @@ pub struct LoginLayout {
 
 impl LoginLayout {
     pub fn compute(log_w: f32, log_h: f32) -> Self {
-        let card_w = 468.0f32.min(log_w - 24.0);
-        let card_h = 468.0f32.min(log_h - 24.0);
+        let card_w = 456.0f32.min(log_w - 24.0);
+        let card_h = 434.0f32.min(log_h - 32.0);
         let cx = ((log_w - card_w) * 0.5).floor();
         let cy = ((log_h - card_h) * 0.5).floor();
-        let pad = 24.0;
+        let pad = 22.0;
         let ix = cx + pad;
         let inner_w = card_w - pad * 2.0;
-        let half_w = (inner_w - 12.0) * 0.5;
+        let half_w = (inner_w - 10.0) * 0.5;
 
         Self {
             card: Rect { x: cx, y: cy, w: card_w, h: card_h },
+            banner: Rect { x: cx + 8.0, y: cy + 8.0, w: card_w - 16.0, h: 56.0 },
             ix,
             inner_w,
-            profiles_y: cy + 80.0,
+            profiles_y: cy + 78.0,
             user_box: Rect { x: ix, y: cy + 124.0, w: inner_w, h: 28.0 },
-            pass_box: Rect { x: ix, y: cy + 176.0, w: inner_w - 62.0, h: 28.0 },
-            show_pass_btn: Rect { x: ix + inner_w - 56.0, y: cy + 176.0, w: 56.0, h: 28.0 },
+            pass_box: Rect { x: ix, y: cy + 176.0, w: inner_w - 60.0, h: 28.0 },
+            show_pass_btn: Rect { x: ix + inner_w - 54.0, y: cy + 176.0, w: 54.0, h: 28.0 },
             server_box: Rect { x: ix, y: cy + 228.0, w: inner_w, h: 28.0 },
-            btn_windowed: Rect { x: ix, y: cy + 272.0, w: half_w, h: 26.0 },
-            btn_widescreen: Rect { x: ix + half_w + 12.0, y: cy + 272.0, w: half_w, h: 26.0 },
-            btn_sound: Rect { x: ix, y: cy + 306.0, w: half_w, h: 26.0 },
-            btn_save_pwd: Rect { x: ix + half_w + 12.0, y: cy + 306.0, w: half_w, h: 26.0 },
-            quality_bar: Rect { x: ix, y: cy + 344.0, w: inner_w, h: 22.0 },
-            status_y: cy + 376.0,
-            btn_play: Rect { x: ix, y: cy + 404.0, w: inner_w - 118.0, h: 38.0 },
-            btn_quit: Rect { x: ix + inner_w - 108.0, y: cy + 404.0, w: 108.0, h: 38.0 },
+            btn_windowed: Rect { x: ix, y: cy + 272.0, w: half_w, h: 25.0 },
+            btn_widescreen: Rect { x: ix + half_w + 10.0, y: cy + 272.0, w: half_w, h: 25.0 },
+            btn_sound: Rect { x: ix, y: cy + 304.0, w: half_w, h: 25.0 },
+            btn_save_pwd: Rect { x: ix + half_w + 10.0, y: cy + 304.0, w: half_w, h: 25.0 },
+            status_y: cy + 344.0,
+            btn_play: Rect { x: ix, y: cy + 372.0, w: inner_w - 114.0, h: 38.0 },
+            btn_quit: Rect { x: ix + inner_w - 104.0, y: cy + 372.0, w: 104.0, h: 38.0 },
         }
     }
 

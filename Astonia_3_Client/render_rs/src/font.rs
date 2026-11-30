@@ -124,12 +124,16 @@ pub struct TtfAtlasData {
 }
 
 pub fn rasterize_ttf_atlas(pixel_h: i32, bold: bool, logical_h: f32) -> TtfAtlasData {
+    rasterize_ttf_atlas_face("Segoe UI", pixel_h, bold, logical_h)
+}
+
+pub fn rasterize_ttf_atlas_face(face_name: &str, pixel_h: i32, bold: bool, logical_h: f32) -> TtfAtlasData {
     let aw = TTF_ATLAS_W as usize;
     let ah = TTF_ATLAS_H as usize;
     let mut pixels = vec![0u8; aw * ah * 4];
     let mut glyphs = [TtfGlyphInfo::default(); 128];
 
-    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let face: Vec<u16> = face_name.encode_utf16().chain(std::iter::once(0)).collect();
     let weight = if bold { FW_BOLD } else { FW_SEMIBOLD } as i32;
 
     unsafe {
