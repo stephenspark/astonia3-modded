@@ -80,7 +80,7 @@
 #include "club.h"
 #include "teufel_pk.h"
 
-#if __GNUC_MINOR__==8
+#if __GNUC__==2 && __GNUC_MINOR__==8
 unsigned long long atoll(char *string)
 {
         unsigned long long val=0;

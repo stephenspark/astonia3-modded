@@ -1,0 +1,52 @@
+services:
+  db:
+    image: mariadb:10.11
+    restart: unless-stopped
+    command:
+      - --sql-mode=
+      - --max-allowed-packet=64M
+      - --wait-timeout=86400
+      - --interactive-timeout=86400
+      - --character-set-server=latin1
+      - --collation-server=latin1_swedish_ci
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MYSQL_PASSWORD:-flni1sbu}
+      MARIADB_ROOT_HOST: "%"
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/01-init-astonia.sh:ro
+      - ./Astonia_3_Server/create_tables.sql:/seed/create_tables.sql:ro
+      - ./Astonia_3_Server/storage.sql:/seed/storage.sql:ro
+      - ./Astonia_3_Server/merc.sql:/seed/merc.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    platform: linux/386
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: db
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-flni1sbu}
+      # IP address advertised to clients for area transfers (use your LAN/public IP for remote players)
+      SERVER_IP: ${SERVER_IP:-127.0.0.1}
+      ENABLE_UPDATE_SERVER: ${ENABLE_UPDATE_SERVER:-1}
+      # Space-separated list of area IDs to boot (34 playable areas by default)
+      AREAS: ${AREAS:-1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 22 23 24 25 26 28 29 30 31 32 33 34 36 37}
+    ports:
+      - "5554:5554"
+      - "5556-5599:5556-5599"
+      - "6214:6214"
+
+volumes:
+  db_data:

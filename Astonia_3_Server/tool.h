@@ -20,7 +20,7 @@
 #define charID(cn)	((ch[cn].ID) ? (ch[cn].ID|0x80000000) : (ch[cn].serial&0x7fffffff))
 #define charID_ID(ID)	(ID|0x80000000)
 
-#if __GNUC_MINOR__==8
+#if __GNUC__==2 && __GNUC_MINOR__==8
 unsigned long long atoll(char *string);
 #endif
 int endcmp(char *a,char *b);

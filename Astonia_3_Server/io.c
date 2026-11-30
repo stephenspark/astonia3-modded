@@ -20,6 +20,7 @@ Added RCS tags
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <net/if.h>
 #include <netdb.h>
 #include <errno.h>
@@ -314,7 +315,16 @@ int init_io(void)
 		elog("could not find interface (net=%d)",server_net);
 		return 0;
 	}*/
-	server_addr=((212<<24)|(202<<16)|(240<<8)|(67<<0))+serverID-1;
+	{
+		const char *env_ip=getenv("SERVER_IP");
+		if (env_ip && *env_ip) {
+			in_addr_t parsed=inet_addr(env_ip);
+			if (parsed!=INADDR_NONE) server_addr=ntohl(parsed);
+			else server_addr=((127<<24)|1);
+		} else {
+			server_addr=((212<<24)|(202<<16)|(240<<8)|(67<<0))+serverID-1;
+		}
+	}
 	
 	server_port=port;
 

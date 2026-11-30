@@ -179,8 +179,21 @@ unsigned int query_stat[20];
 
 static char mysqlpass[80];
 
+static const char *get_mysql_host(void)
+{
+	const char *host=getenv("MYSQL_HOST");
+	return (host && *host) ? host : "localhost";
+}
+
 static void makemysqlpass(void)
 {
+	const char *env_pass=getenv("MYSQL_PASSWORD");
+	if (env_pass && *env_pass) {
+		strncpy(mysqlpass,env_pass,sizeof(mysqlpass)-1);
+		mysqlpass[sizeof(mysqlpass)-1]=0;
+		return;
+	}
+
 	static char key1[]={117, 127, 98, 38, 118, 115, 100, 104,0};
 	static char key2[]={"qpc74a7v"};
         static char key3[]={"bcoxsa1k"};
@@ -218,8 +231,11 @@ int mysql_query_con(MYSQL *my,const char *query)
 			elog("lost connection to server: %s",mysql_error(my));
 			mysql_close(my);
 			sleep(1);
+			mysql_init(my);
 			makemysqlpass();
-			mysql_real_connect(my,"storage.astonia.com","root",mysqlpass,"mysql",0,NULL,0);
+			if (mysql_real_connect(my,get_mysql_host(),"root",mysqlpass,"mysql",0,NULL,0)) {
+				mysql_query(my,"use merc");
+			}
 			destroymysqlpass();
 		} else if (err==ER_NO_SUCH_TABLE) {
 			elog("wrong database: %s",mysql_error(my));
@@ -341,7 +357,7 @@ int init_database(void)
 
 	// try to login as root with our password
 	makemysqlpass();
-	if (!mysql_real_connect(&mysql,"localhost","root",mysqlpass,"mysql",0,NULL,0)) {
+	if (!mysql_real_connect(&mysql,get_mysql_host(),"root",mysqlpass,"mysql",0,NULL,0)) {
 		destroymysqlpass();
                 xlog("Connect to database failed.");
                 exit(0);

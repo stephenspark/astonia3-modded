@@ -28,7 +28,7 @@ runtime/37/arkhata.dll create_account create_character
 
 CC=gcc
 DEBUG=-g
-CFLAGS=-Wall -Wshadow -Wno-pointer-sign -O3 $(DEBUG) -fno-strict-aliasing -m32 -DSTAFF
+CFLAGS=-Wall -Wshadow -Wno-pointer-sign -O3 $(DEBUG) -fno-strict-aliasing -m32 -DSTAFF -fcommon
 LDFLAGS=-O $(DEBUG) -m32 -L/usr/lib/mysql
 LDRFLAGS=-O $(DEBUG) -m32 -rdynamic -L/usr/lib/mysql
 DDFLAGS=-O $(DEBUG) -m32 -fPIC -shared
@@ -596,7 +596,7 @@ runtime/36/caligar.dll: .obj/caligar.o
 	$(CC) $(DFLAGS) -o .obj/caligar.o -c caligar.c
 
 update_server:	.obj/update_server.o
-	$(CC) $(LDFLAGS) -lm -o update_server .obj/update_server.o
+	$(CC) $(LDFLAGS) -o update_server .obj/update_server.o -lm
 
 .obj/update_server.o:	update_server.c
 	$(CC) $(CFLAGS) -o .obj/update_server.o -c update_server.c

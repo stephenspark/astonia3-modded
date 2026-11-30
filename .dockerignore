@@ -1,0 +1,12 @@
+.git
+.gitignore
+Astonia_3_Client
+Astonia_35_Client
+Astonia_35_Server
+Extra
+README.md
+Astonia_3_Server/.obj
+Astonia_3_Server/runtime
+Astonia_3_Server/*.log
+Astonia_3_Server/*.ilog
+Astonia_3_Server/*.elog

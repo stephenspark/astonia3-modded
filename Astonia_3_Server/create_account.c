@@ -34,6 +34,13 @@ static char mysqlpass[80];
 
 static void makemysqlpass(void)
 {
+        const char *env_pass=getenv("MYSQL_PASSWORD");
+        if (env_pass && *env_pass) {
+                strncpy(mysqlpass,env_pass,sizeof(mysqlpass)-1);
+                mysqlpass[sizeof(mysqlpass)-1]=0;
+                return;
+        }
+
         static char key1[]={117, 127, 98, 38, 118, 115, 100, 104,0};
         static char key2[]={"qpc74a7v"};
         static char key3[]={"bcoxsa1k"};
@@ -53,12 +60,15 @@ static void destroymysqlpass(void)
 
 int init_database(void)
 {
+        const char *db_host=getenv("MYSQL_HOST");
+        if (!db_host || !*db_host) db_host="localhost";
+
         // init database client
         if (!mysql_init(&mysql)) return 0;
         
         // try to login as root with our password
         makemysqlpass();
-        if (!mysql_real_connect(&mysql,"localhost","root",mysqlpass,"mysql",0,NULL,0)) {
+        if (!mysql_real_connect(&mysql,db_host,"root",mysqlpass,"mysql",0,NULL,0)) {
                 destroymysqlpass();
                 fprintf(stderr,"MySQL error: %s (%d)\n",mysql_error(&mysql),mysql_errno(&mysql));
                 return 0;
