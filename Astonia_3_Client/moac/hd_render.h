@@ -91,4 +91,22 @@ int hd_draw_text_char(int sx, int sy, int c, unsigned short color565, int big_fo
 void hd_spawn_popup(const char *text, unsigned char r, unsigned char g, unsigned char b, int scrx, int scry);
 void hd_update_fps_sample(void);
 
+/* Built-in Rust wgpu GPU Login & Launcher Screen (replaces 2001 Win32 DialogBox) */
+int  hd_launcher_load_prefs(char *out_user, int user_cap, char *out_pass, int pass_cap,
+                            char *out_server, int srv_cap, int *out_windowed, int *out_widescreen,
+                            int *out_sound, int *out_save_pwd);
+void hd_login_open(const char *user, const char *pass, const char *server,
+                   int save_pwd, int windowed, int widescreen, int enable_sound);
+int  hd_login_active(void);
+int  hd_login_result(void);
+void hd_login_poll_actions(int *out_toggle_fs, int *out_toggle_wide);
+void hd_login_sync_display(int windowed, int widescreen);
+void hd_login_mouse(int lx, int ly, int event);
+void hd_login_key(unsigned int vk, int shift, int ctrl);
+void hd_login_char(unsigned int ch);
+void hd_login_render_frame(void);
+void hd_login_get_result(char *out_user, int user_cap, char *out_pass, int pass_cap,
+                         char *out_host, int host_cap, int *out_port, int *out_save_pwd,
+                         int *out_windowed, int *out_widescreen, int *out_sound);
+
 #endif /* ASTONIA_HD_RENDER_H */

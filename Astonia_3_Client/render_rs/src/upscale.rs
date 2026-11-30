@@ -46,7 +46,7 @@ pub fn irgb_to_rgb8(c: u16) -> [u8; 3] {
     ]
 }
 
-const HD_PNG_CACHE_SIZE: usize = 512;
+const HD_PNG_CACHE_SIZE: usize = 2048;
 
 pub struct HdPngEntry {
     pub sprite_id: i32,

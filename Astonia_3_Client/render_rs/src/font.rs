@@ -113,6 +113,7 @@ pub struct TtfGlyphInfo {
     pub h: u32,
     pub off_x: i32,
     pub off_y: i32,
+    pub adv_x: f32,
 }
 
 pub struct TtfAtlasData {
@@ -174,6 +175,7 @@ pub fn rasterize_ttf_atlas(pixel_h: i32, bold: bool, logical_h: f32) -> TtfAtlas
                 }
                 if sz == 0 {
                     glyphs[c as usize].valid = true;
+                    glyphs[c as usize].adv_x = (gm.gmCellIncX as f32).max(pixel_h as f32 * 0.28);
                     continue;
                 }
                 let mut buf = vec![0u8; sz as usize];
@@ -204,6 +206,7 @@ pub fn rasterize_ttf_atlas(pixel_h: i32, bold: bool, logical_h: f32) -> TtfAtlas
                         h: ch as u32,
                         off_x: base_x,
                         off_y: base_y,
+                        adv_x: (gm.gmCellIncX as f32).max(cw as f32 + 1.0),
                     };
 
                     for gy in 0..ch {

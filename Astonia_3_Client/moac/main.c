@@ -39,8 +39,9 @@ HINSTANCE instance=NULL;
 int opt_res=800;
 int reduce_light=0;
 int reduce_anim=0;
-int shade_walls=0;
-int shade_floor=0;
+int shade_walls=1;
+int shade_floor=1;
+char launcher_server[80]="127.0.0.1:5556";
 int largetext=0;
 int vendor=1;
 extern int newlight;
@@ -832,13 +833,13 @@ void update_line(HWND hwnd)
         
 }
 
-int save_pwd=0;
+int save_pwd=1;
 void update_savepwd(HWND hwnd)
 {
         CheckDlgButton(hwnd,IDC_SAVEPWD,save_pwd);
 }
 
-int enable_sound=0;
+int enable_sound=1;
 void update_sound(HWND hwnd)
 {
         CheckDlgButton(hwnd,IDC_SOUND,enable_sound);
@@ -917,8 +918,25 @@ void load_options(void)
                 close(handle);
         }
 
+        /* Always enforce optimal modern engine quality */
+        dd_usealpha=1;
+        reduce_light=0;
+        reduce_anim=0;
+        shade_walls=1;
+        shade_floor=1;
+        largetext=0;
+        newlight=1;
+
         handle=open("conflict.dat",O_RDONLY|O_BINARY);
-        if (handle==-1) return;
+        if (handle==-1) {
+                hd_launcher_load_prefs(
+                        username, (int)sizeof(username),
+                        password, (int)sizeof(password),
+                        launcher_server, (int)sizeof(launcher_server),
+                        &dd_windowed, &hd_widescreen, &enable_sound, &save_pwd
+                );
+                return;
+        }
 
         newlight=1;
         
@@ -939,6 +957,23 @@ void load_options(void)
         read(handle,&backup_server,sizeof(backup_server));        backup_server=0;
         read(handle,&newlight,sizeof(newlight));
         close(handle);
+
+        /* Always enforce optimal modern engine quality regardless of legacy conflict.dat */
+        dd_usealpha=1;
+        reduce_light=0;
+        reduce_anim=0;
+        shade_walls=1;
+        shade_floor=1;
+        largetext=0;
+        newlight=1;
+
+        /* Override with modern launcher preferences (astonia_launcher.ini) when present */
+        hd_launcher_load_prefs(
+                username, (int)sizeof(username),
+                password, (int)sizeof(password),
+                launcher_server, (int)sizeof(launcher_server),
+                &dd_windowed, &hd_widescreen, &enable_sound, &save_pwd
+        );
 }
 
 int check_username(char *ptr)
@@ -1703,7 +1738,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
         }
 #endif
 
-        if (!quickstart && win_start()) goto done;
+        /* Legacy Win32 startup DialogBox replaced by built-in Rust wgpu GPU login screen below */
 
 #ifdef EDITOR
         if (editor) quickstart=1;
@@ -1734,9 +1769,12 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                 x_max=x_offset+800;
                 y_max=y_offset+600;
 
-                lightquality=0;
-                if (shade_walls) lightquality|=1;
-                if (shade_floor) lightquality|=3;
+                shade_walls=1;
+                shade_floor=1;
+                dd_usealpha=1;
+                reduce_light=0;
+                reduce_anim=0;
+                lightquality=3;
 
         }
 
@@ -1827,6 +1865,92 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                 win_exit();                
                 net_exit();
                 return -1;
+        }
+
+        /* Built-in Rust wgpu GPU Login Screen (skipped when -u/-p quickstart is passed) */
+        {
+                char srv_host[80];
+                int srv_port = 5556;
+                extern int target_port;
+                unsigned long addr_ip;
+
+                strncpy(srv_host, "127.0.0.1", sizeof(srv_host) - 1);
+                srv_host[sizeof(srv_host) - 1] = 0;
+
+                if (!quickstart) {
+                        MSG lmsg;
+                        int tog_fs = 0, tog_wide = 0;
+
+                        hd_login_open(username, password, launcher_server, save_pwd, dd_windowed, hd_widescreen, enable_sound);
+                        while (hd_login_active() && !quit) {
+                                while (PeekMessage(&lmsg, NULL, 0, 0, PM_REMOVE)) {
+                                        if (lmsg.message == WM_QUIT) {
+                                                quit = 1;
+                                                break;
+                                        }
+                                        TranslateMessage(&lmsg);
+                                        DispatchMessage(&lmsg);
+                                }
+                                if (quit || !hd_login_active()) break;
+
+                                hd_login_poll_actions(&tog_fs, &tog_wide);
+                                if (tog_fs) {
+                                        dd_toggle_fullscreen();
+                                        hd_login_sync_display(dd_windowed, hd_widescreen);
+                                }
+                                if (tog_wide) {
+                                        dd_toggle_widescreen();
+                                        hd_login_sync_display(dd_windowed, hd_widescreen);
+                                }
+
+                                hd_login_render_frame();
+                                Sleep(14);
+                        }
+
+                        if (quit || hd_login_result() != 1) {
+                                dd_exit();
+                                win_exit();
+                                goto done;
+                        }
+
+                        hd_login_get_result(
+                                username, (int)sizeof(username),
+                                password, (int)sizeof(password),
+                                srv_host, (int)sizeof(srv_host),
+                                &srv_port, &save_pwd, &dd_windowed, &hd_widescreen, &enable_sound
+                        );
+                        snprintf(launcher_server, sizeof(launcher_server), "%s:%d", srv_host, srv_port);
+                        save_options();
+                        x_max = x_offset + 800;
+                        y_max = y_offset + 600;
+                } else {
+                        /* Quickstart CLI mode: parse launcher_server host:port */
+                        char *colon = strrchr(launcher_server, ':');
+                        if (colon) {
+                                size_t hlen = (size_t)(colon - launcher_server);
+                                if (hlen > 0 && hlen < sizeof(srv_host)) {
+                                        memcpy(srv_host, launcher_server, hlen);
+                                        srv_host[hlen] = 0;
+                                }
+                                if (atoi(colon + 1) > 0) srv_port = atoi(colon + 1);
+                        } else if (launcher_server[0]) {
+                                strncpy(srv_host, launcher_server, sizeof(srv_host) - 1);
+                                srv_host[sizeof(srv_host) - 1] = 0;
+                        }
+                }
+
+                addr_ip = inet_addr(srv_host);
+                if (addr_ip != INADDR_NONE) {
+                        base_server = target_server = (int)ntohl(addr_ip);
+                } else {
+                        he = gethostbyname(srv_host);
+                        if (he) base_server = target_server = (int)ntohl(*(unsigned long *)(*he->h_addr_list));
+                }
+                target_port = srv_port;
+                note("Launcher target server: %u.%u.%u.%u:%d (%s)",
+                        (target_server >> 24) & 255, (target_server >> 16) & 255,
+                        (target_server >> 8) & 255, (target_server >> 0) & 255,
+                        target_port, srv_host);
         }
 #ifdef DOSOUND
         init_sound(mainwnd);

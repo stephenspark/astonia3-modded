@@ -3214,6 +3214,62 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                 return DefWindowProc(wnd,msg,wparam,lparam);
         }
 
+        if (hd_login_active()) {
+                int lx = 0, ly = 0;
+                switch (msg) {
+                        case WM_PAINT:
+                                BeginPaint(wnd, &ps);
+                                EndPaint(wnd, &ps);
+                                return 0;
+                        case WM_SETCURSOR:
+                                SetCursor(LoadCursor(NULL, IDC_ARROW));
+                                return TRUE;
+                        case WM_SIZE:
+                                winxres = LOWORD(lparam);
+                                winyres = HIWORD(lparam);
+                                dd_on_resize(winxres, winyres);
+                                return 0;
+                        case WM_DESTROY:
+                                mainwnd = NULL;
+                                quit = 1;
+                                PostQuitMessage(0);
+                                return 0;
+                        case WM_MOUSEMOVE:
+                                dd_window_to_logical((signed short int)LOWORD(lparam), (signed short int)HIWORD(lparam), &lx, &ly);
+                                hd_login_mouse(lx, ly, 0);
+                                return 0;
+                        case WM_LBUTTONDOWN:
+                                dd_window_to_logical((signed short int)LOWORD(lparam), (signed short int)HIWORD(lparam), &lx, &ly);
+                                hd_login_mouse(lx, ly, 1);
+                                return 0;
+                        case WM_LBUTTONUP:
+                                dd_window_to_logical((signed short int)LOWORD(lparam), (signed short int)HIWORD(lparam), &lx, &ly);
+                                hd_login_mouse(lx, ly, 2);
+                                return 0;
+                        case WM_SYSKEYDOWN:
+                        case WM_KEYDOWN:
+                                if (wparam == VK_F9) {
+                                        dd_toggle_widescreen();
+                                        hd_login_sync_display(dd_windowed, hd_widescreen);
+                                        return 0;
+                                }
+                                if (wparam == VK_F11 || (wparam == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) {
+                                        dd_toggle_fullscreen();
+                                        hd_login_sync_display(dd_windowed, hd_widescreen);
+                                        return 0;
+                                }
+                                hd_login_key((unsigned int)wparam,
+                                        (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0,
+                                        (GetKeyState(VK_CONTROL) & 0x8000) ? 1 : 0);
+                                return 0;
+                        case WM_CHAR:
+                                hd_login_char((unsigned int)wparam);
+                                return 0;
+                        default:
+                                return DefWindowProc(wnd, msg, wparam, lparam);
+                }
+        }
+
 	switch (msg) {
 		case    WM_SYSKEYDOWN:
                 case 	WM_KEYDOWN:

@@ -2,6 +2,7 @@
 
 mod audio;
 mod font;
+mod login;
 mod particles;
 mod renderer;
 mod upscale;
@@ -9,6 +10,7 @@ mod upscale;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::{Mutex, OnceLock};
 
+use login::LoginState;
 use renderer::WgpuRenderer;
 use upscale::HdApix;
 
@@ -18,7 +20,7 @@ pub static mut hd_sprites_enabled: i32 = 1;
 #[no_mangle]
 pub static mut hd_fonts_enabled: i32 = 0; // Classic bitmap font by default (F8 toggles TrueType)
 #[no_mangle]
-pub static mut hd_widescreen: i32 = 0;
+pub static mut hd_widescreen: i32 = 1; // True 16:9 widescreen by default (F9 toggles 4:3)
 #[no_mangle]
 pub static mut hd_interp_enabled: i32 = 1;
 #[no_mangle]
@@ -37,9 +39,31 @@ pub static mut hd_zoom: f32 = 1.0;
 pub static mut hd_underwater_flag: i32 = 0;
 
 static RENDERER: OnceLock<Mutex<Option<WgpuRenderer>>> = OnceLock::new();
+static LOGIN: OnceLock<Mutex<LoginState>> = OnceLock::new();
 
 fn ren_cell() -> &'static Mutex<Option<WgpuRenderer>> {
     RENDERER.get_or_init(|| Mutex::new(None))
+}
+
+fn login_cell() -> &'static Mutex<LoginState> {
+    LOGIN.get_or_init(|| Mutex::new(LoginState::default()))
+}
+
+unsafe fn copy_cstr_out(dst: *mut c_char, cap: i32, src: &str) {
+    if dst.is_null() || cap <= 0 {
+        return;
+    }
+    let bytes = src.as_bytes();
+    let n = bytes.len().min((cap - 1) as usize);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr() as *const c_char, dst, n);
+    *dst.add(n) = 0;
+}
+
+unsafe fn read_cstr_lossy(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    CStr::from_ptr(ptr).to_string_lossy().into_owned()
 }
 
 #[no_mangle]
@@ -555,6 +579,197 @@ pub extern "C" fn hd_update_fps_sample() {
     if let Ok(mut guard) = ren_cell().lock() {
         if let Some(r) = guard.as_mut() {
             r.update_fps();
+        }
+    }
+}
+
+// ============================================================================
+// Built-In GPU Login & Launcher Screen FFI (replaces legacy Win32 DialogBox)
+// ============================================================================
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_launcher_load_prefs(
+    out_user: *mut c_char,
+    user_cap: i32,
+    out_pass: *mut c_char,
+    pass_cap: i32,
+    out_server: *mut c_char,
+    srv_cap: i32,
+    out_windowed: *mut i32,
+    out_widescreen: *mut i32,
+    out_sound: *mut i32,
+    out_save_pwd: *mut i32,
+) -> i32 {
+    let Some(cfg) = login::load_launcher_ini() else {
+        return 0;
+    };
+    unsafe {
+        copy_cstr_out(out_user, user_cap, &cfg.username);
+        copy_cstr_out(out_pass, pass_cap, &cfg.password);
+        copy_cstr_out(out_server, srv_cap, &cfg.server);
+        if !out_windowed.is_null() {
+            *out_windowed = if cfg.windowed { 1 } else { 0 };
+        }
+        if !out_widescreen.is_null() {
+            *out_widescreen = if cfg.widescreen { 1 } else { 0 };
+        }
+        if !out_sound.is_null() {
+            *out_sound = if cfg.enable_sound { 1 } else { 0 };
+        }
+        if !out_save_pwd.is_null() {
+            *out_save_pwd = if cfg.save_pwd { 1 } else { 0 };
+        }
+    }
+    1
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_login_open(
+    user: *const c_char,
+    pass: *const c_char,
+    server: *const c_char,
+    save_pwd: i32,
+    windowed: i32,
+    widescreen: i32,
+    enable_sound: i32,
+) {
+    let u = unsafe { read_cstr_lossy(user) };
+    let p = unsafe { read_cstr_lossy(pass) };
+    let s = unsafe { read_cstr_lossy(server) };
+    if let Ok(mut st) = login_cell().lock() {
+        st.open(&u, &p, &s, save_pwd != 0, windowed != 0, widescreen != 0, enable_sound != 0);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_active() -> i32 {
+    if let Ok(st) = login_cell().lock() {
+        if st.active {
+            return 1;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_result() -> i32 {
+    if let Ok(st) = login_cell().lock() {
+        return st.result;
+    }
+    -1
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_poll_actions(out_toggle_fs: *mut i32, out_toggle_wide: *mut i32) {
+    if let Ok(mut st) = login_cell().lock() {
+        unsafe {
+            if !out_toggle_fs.is_null() {
+                *out_toggle_fs = if st.pending_toggle_fullscreen { 1 } else { 0 };
+            }
+            if !out_toggle_wide.is_null() {
+                *out_toggle_wide = if st.pending_toggle_widescreen { 1 } else { 0 };
+            }
+        }
+        st.pending_toggle_fullscreen = false;
+        st.pending_toggle_widescreen = false;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_sync_display(windowed: i32, widescreen: i32) {
+    if let Ok(mut st) = login_cell().lock() {
+        st.windowed = windowed != 0;
+        st.widescreen = widescreen != 0;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_mouse(lx: i32, ly: i32, event: i32) {
+    let (log_w, log_h) = if let Ok(guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_ref() {
+            r.logical_size()
+        } else {
+            (1066.0, 600.0)
+        }
+    } else {
+        (1066.0, 600.0)
+    };
+    if let Ok(mut st) = login_cell().lock() {
+        if st.active {
+            st.handle_mouse(lx as f32, ly as f32, event, log_w, log_h);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_key(vk: u32, shift: i32, ctrl: i32) {
+    if let Ok(mut st) = login_cell().lock() {
+        if st.active {
+            st.handle_key(vk, shift != 0, ctrl != 0);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_char(ch: u32) {
+    if let Ok(mut st) = login_cell().lock() {
+        if st.active {
+            st.handle_char(ch);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hd_login_render_frame() {
+    let st_guard = login_cell().lock();
+    let Ok(st) = st_guard else {
+        return;
+    };
+    if let Ok(mut guard) = ren_cell().lock() {
+        if let Some(r) = guard.as_mut() {
+            unsafe { r.render_login_frame(&st) };
+        }
+    }
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn hd_login_get_result(
+    out_user: *mut c_char,
+    user_cap: i32,
+    out_pass: *mut c_char,
+    pass_cap: i32,
+    out_host: *mut c_char,
+    host_cap: i32,
+    out_port: *mut i32,
+    out_save_pwd: *mut i32,
+    out_windowed: *mut i32,
+    out_widescreen: *mut i32,
+    out_sound: *mut i32,
+) {
+    if let Ok(st) = login_cell().lock() {
+        let (host, port) = st.split_server();
+        unsafe {
+            copy_cstr_out(out_user, user_cap, &st.username);
+            copy_cstr_out(out_pass, pass_cap, &st.password);
+            copy_cstr_out(out_host, host_cap, &host);
+            if !out_port.is_null() {
+                *out_port = port;
+            }
+            if !out_save_pwd.is_null() {
+                *out_save_pwd = if st.save_pwd { 1 } else { 0 };
+            }
+            if !out_windowed.is_null() {
+                *out_windowed = if st.windowed { 1 } else { 0 };
+            }
+            if !out_widescreen.is_null() {
+                *out_widescreen = if st.widescreen { 1 } else { 0 };
+            }
+            if !out_sound.is_null() {
+                *out_sound = if st.enable_sound { 1 } else { 0 };
+            }
         }
     }
 }

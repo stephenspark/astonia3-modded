@@ -273,7 +273,8 @@ pub struct WgpuRenderer {
     png_cache: PngDiskCache,
     bmp_fonts: [Option<GpuTex>; 9],
     ttf_fonts: [TtfSlot; 3],
-    fonts_ready: bool,
+    bmp_fonts_ready: bool,
+    ttf_fonts_ready: bool,
 
     // Viewport, camera zoom & floating-point sub-pixel panning
     dst_x: i32,
@@ -641,7 +642,8 @@ impl WgpuRenderer {
             png_cache: PngDiskCache::new(),
             bmp_fonts: std::array::from_fn(|_| None),
             ttf_fonts: std::array::from_fn(|_| TtfSlot::default()),
-            fonts_ready: false,
+            bmp_fonts_ready: false,
+            ttf_fonts_ready: false,
             dst_x: 0,
             dst_y: 0,
             dst_w: cw as i32,
@@ -1784,55 +1786,56 @@ impl WgpuRenderer {
     }
 
     unsafe fn ensure_fonts(&mut self) {
-        if self.fonts_ready {
-            return;
+        if !self.ttf_fonts_ready {
+            let specs = [(24, false, 10.5f32), (20, false, 8.8f32), (28, true, 12.5f32)];
+            for (i, (px, bold, lh)) in specs.into_iter().enumerate() {
+                let data = font::rasterize_ttf_atlas(px, bold, lh);
+                let tex = Self::upload_rgba_tex(
+                    &self.device,
+                    &self.queue,
+                    &self.tex_bgl,
+                    &self.sampler_linear,
+                    &self.sampler_nearest,
+                    TTF_ATLAS_W,
+                    TTF_ATLAS_H,
+                    &data.pixels,
+                );
+                self.ttf_fonts[i] = TtfSlot {
+                    tex: Some(tex),
+                    raster_px: data.raster_px,
+                    logical_h: data.logical_h,
+                    glyphs: data.glyphs,
+                };
+            }
+            self.ttf_fonts_ready = true;
         }
-        let bmp_ptrs: [*const font::DdFont; 9] = [
-            font::fonta.as_ptr(),
-            font::fontb.as_ptr(),
-            font::fontc.as_ptr(),
-            font::fonta_shaded,
-            font::fontb_shaded,
-            font::fontc_shaded,
-            font::fonta_framed,
-            font::fontb_framed,
-            font::fontc_framed,
-        ];
-        for (i, &ptr) in bmp_ptrs.iter().enumerate() {
-            let rgba = font::rasterize_bmp_font(ptr);
-            self.bmp_fonts[i] = Some(Self::upload_rgba_tex(
-                &self.device,
-                &self.queue,
-                &self.tex_bgl,
-                &self.sampler_linear,
-                &self.sampler_nearest,
-                BMP_ATLAS_W,
-                BMP_ATLAS_H,
-                &rgba,
-            ));
+        if !self.bmp_fonts_ready && !font::fonta_shaded.is_null() {
+            let bmp_ptrs: [*const font::DdFont; 9] = [
+                font::fonta.as_ptr(),
+                font::fontb.as_ptr(),
+                font::fontc.as_ptr(),
+                font::fonta_shaded,
+                font::fontb_shaded,
+                font::fontc_shaded,
+                font::fonta_framed,
+                font::fontb_framed,
+                font::fontc_framed,
+            ];
+            for (i, &ptr) in bmp_ptrs.iter().enumerate() {
+                let rgba = font::rasterize_bmp_font(ptr);
+                self.bmp_fonts[i] = Some(Self::upload_rgba_tex(
+                    &self.device,
+                    &self.queue,
+                    &self.tex_bgl,
+                    &self.sampler_linear,
+                    &self.sampler_nearest,
+                    BMP_ATLAS_W,
+                    BMP_ATLAS_H,
+                    &rgba,
+                ));
+            }
+            self.bmp_fonts_ready = true;
         }
-
-        let specs = [(24, false, 10.5f32), (20, false, 8.8f32), (28, true, 12.5f32)];
-        for (i, (px, bold, lh)) in specs.into_iter().enumerate() {
-            let data = font::rasterize_ttf_atlas(px, bold, lh);
-            let tex = Self::upload_rgba_tex(
-                &self.device,
-                &self.queue,
-                &self.tex_bgl,
-                &self.sampler_linear,
-                &self.sampler_nearest,
-                TTF_ATLAS_W,
-                TTF_ATLAS_H,
-                &data.pixels,
-            );
-            self.ttf_fonts[i] = TtfSlot {
-                tex: Some(tex),
-                raster_px: data.raster_px,
-                logical_h: data.logical_h,
-                glyphs: data.glyphs,
-            };
-        }
-        self.fonts_ready = true;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2465,9 +2468,541 @@ impl WgpuRenderer {
         }
     }
 
+    pub fn logical_size(&self) -> (f32, f32) {
+        (self.log_w as f32, self.log_h as f32)
+    }
+
+    fn measure_login_text(&self, font_idx: usize, scale: f32, text: &str) -> f32 {
+        let fscale = (self.ttf_fonts[font_idx].logical_h / self.ttf_fonts[font_idx].raster_px as f32) * scale;
+        let mut w = 0.0f32;
+        for b in text.bytes() {
+            if (32..127).contains(&b) {
+                let g = self.ttf_fonts[font_idx].glyphs[b as usize];
+                if g.valid {
+                    w += g.adv_x * fscale;
+                }
+            }
+        }
+        w
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_login_text(
+        &mut self,
+        font_idx: usize,
+        scale: f32,
+        lx: f32,
+        ly: f32,
+        color: [f32; 4],
+        sc: [u32; 4],
+        text: &str,
+    ) -> f32 {
+        let fscale = (self.ttf_fonts[font_idx].logical_h / self.ttf_fonts[font_idx].raster_px as f32) * scale;
+        let inv_w = 1.0 / TTF_ATLAS_W as f32;
+        let inv_h = 1.0 / TTF_ATLAS_H as f32;
+        let mut cur_x = lx;
+
+        for b in text.bytes() {
+            if !(32..127).contains(&b) {
+                continue;
+            }
+            let g = self.ttf_fonts[font_idx].glyphs[b as usize];
+            if g.valid && g.w > 0 && g.h > 0 {
+                let cx = (b as u32 % TTF_COLS) * TTF_CELL_W;
+                let cy = (b as u32 / TTF_COLS) * TTF_CELL_H;
+                let u0 = cx as f32 * inv_w;
+                let v0 = cy as f32 * inv_h;
+                let u1 = (cx + g.w) as f32 * inv_w;
+                let v1 = (cy + g.h) as f32 * inv_h;
+
+                let gx0 = cur_x + g.off_x as f32 * fscale;
+                let gy0 = ly + g.off_y as f32 * fscale;
+                let gx1 = gx0 + g.w as f32 * fscale;
+                let gy1 = gy0 + g.h as f32 * fscale;
+
+                let px0 = self.map_raw_lx(gx0);
+                let py0 = self.map_raw_ly(gy0);
+                let px1 = self.map_raw_lx(gx1);
+                let py1 = self.map_raw_ly(gy1);
+
+                self.push_quad_px(
+                    TexKey::TtfFont(font_idx),
+                    BlendKind::Alpha,
+                    sc,
+                    px0,
+                    py0,
+                    px1,
+                    py1,
+                    u0,
+                    v0,
+                    u1,
+                    v1,
+                    color,
+                    [0.0, 0.0, 1.0, 0.0],
+                );
+            }
+            if g.valid {
+                cur_x += g.adv_x * fscale;
+            }
+        }
+        cur_x
+    }
+
+    pub unsafe fn render_login_frame(&mut self, state: &crate::login::LoginState) {
+        use crate::login::{LoginField, LoginLayout, Rect};
+
+        self.ensure_fonts();
+        self.verts.clear();
+        self.batches.clear();
+        self.frame_lights.clear();
+        self.in_world_pass = false;
+
+        let log_w = self.log_w as f32;
+        let log_h = self.log_h as f32;
+        let sc = self.full_viewport_scissor();
+        let t = state.opened_at.elapsed().as_secs_f32();
+        let lay = LoginLayout::compute(log_w, log_h);
+
+        // 1. Deep nocturnal slate-indigo background
+        let px0 = self.map_raw_lx(0.0);
+        let py0 = self.map_raw_ly(0.0);
+        let px1 = self.map_raw_lx(log_w);
+        let py1 = self.map_raw_ly(log_h);
+        self.push_quad_px(
+            TexKey::White,
+            BlendKind::Opaque,
+            sc,
+            px0,
+            py0,
+            px1,
+            py1,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            [0.035, 0.045, 0.080, 1.0],
+            [0.0, 0.0, 1.0, 0.0],
+        );
+
+        // Subtle warm atmospheric radial glow behind the card (mode 2 = radial soft glow)
+        let glow_cx = lay.card.x + lay.card.w * 0.5;
+        let glow_cy = lay.card.y + lay.card.h * 0.36;
+        let glow_r = 380.0 + (t * 0.9).sin() * 16.0;
+        self.push_quad_px(
+            TexKey::White,
+            BlendKind::Additive,
+            sc,
+            self.map_raw_lx(glow_cx - glow_r),
+            self.map_raw_ly(glow_cy - glow_r * 0.72),
+            self.map_raw_lx(glow_cx + glow_r),
+            self.map_raw_ly(glow_cy + glow_r * 0.72),
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            [0.34, 0.22, 0.08, 0.28],
+            [0.35, 2.0, 1.0, 0.0],
+        );
+
+        // Gentle deterministic floating fireflies/embers across the backdrop
+        for i in 0..28 {
+            let fi = i as f32;
+            let seed = fi * 1.618034;
+            let fx = ((seed * 317.0 + t * (5.5 + (i % 5) as f32 * 1.4) + (t * 0.6 + fi).sin() * 24.0)
+                .rem_euclid(log_w + 40.0))
+                - 20.0;
+            let fy = log_h - ((seed * 211.0 + t * (7.0 + (i % 4) as f32 * 1.8)).rem_euclid(log_h + 40.0))
+                + 20.0;
+            let sz = 1.8 + (i % 3) as f32 * 0.9;
+            let pulse = 0.45 + 0.55 * (t * 2.4 + fi * 1.3).sin().abs();
+            let col = if i % 3 == 0 {
+                [1.0, 0.72, 0.28, 0.58 * pulse]
+            } else {
+                [0.72, 0.94, 0.48, 0.46 * pulse]
+            };
+            self.push_quad_px(
+                TexKey::White,
+                BlendKind::Additive,
+                sc,
+                self.map_raw_lx(fx - sz),
+                self.map_raw_ly(fy - sz),
+                self.map_raw_lx(fx + sz),
+                self.map_raw_ly(fy + sz),
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                col,
+                [0.85, 2.0, 1.0, 0.0],
+            );
+        }
+
+        // 2. Centered Glassmorphic Card + Gold Top Accent Bar
+        self.draw_ui_box(
+            lay.card.x - 4.0,
+            lay.card.y - 4.0,
+            lay.card.w + 8.0,
+            lay.card.h + 8.0,
+            [0.01, 0.015, 0.03, 0.55],
+            [0.20, 0.25, 0.36, 0.35],
+            sc,
+        );
+        self.draw_ui_box(
+            lay.card.x,
+            lay.card.y,
+            lay.card.w,
+            lay.card.h,
+            [0.065, 0.080, 0.125, 0.94],
+            [0.48, 0.40, 0.24, 0.85],
+            sc,
+        );
+        // Gold top highlight strip
+        self.push_quad_px(
+            TexKey::White,
+            BlendKind::Alpha,
+            sc,
+            self.map_raw_lx(lay.card.x + 1.0),
+            self.map_raw_ly(lay.card.y + 1.0),
+            self.map_raw_lx(lay.card.x + lay.card.w - 1.0),
+            self.map_raw_ly(lay.card.y + 3.5),
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            [0.95, 0.72, 0.26, 0.95],
+            [0.5, 0.0, 1.0, 0.0],
+        );
+
+        // 3. Header: ASTONIA 3 + REMASTERED badge + live GPU adapter subtitle
+        self.draw_login_text(2, 1.85, lay.ix, lay.card.y + 14.0, [0.98, 0.82, 0.42, 1.0], sc, "ASTONIA 3");
+        let badge_w = 88.0;
+        let badge_x = lay.ix + lay.inner_w - badge_w;
+        self.draw_ui_box(
+            badge_x,
+            lay.card.y + 18.0,
+            badge_w,
+            19.0,
+            [0.24, 0.18, 0.07, 0.90],
+            [0.88, 0.66, 0.24, 0.85],
+            sc,
+        );
+        let bw = self.measure_login_text(2, 0.82, "REMASTERED");
+        self.draw_login_text(
+            2,
+            0.82,
+            badge_x + (badge_w - bw) * 0.5,
+            lay.card.y + 22.0,
+            [1.0, 0.86, 0.48, 1.0],
+            sc,
+            "REMASTERED",
+        );
+
+        let gpu_line = format!("Rust wgpu HDR  |  {} ({})", self.adapter_name, self.backend_name);
+        self.draw_login_text(0, 0.90, lay.ix, lay.card.y + 47.0, [0.64, 0.74, 0.88, 0.95], sc, &gpu_line);
+
+        // Subtle divider
+        self.push_quad_px(
+            TexKey::White,
+            BlendKind::Alpha,
+            sc,
+            self.map_raw_lx(lay.ix),
+            self.map_raw_ly(lay.card.y + 66.0),
+            self.map_raw_lx(lay.ix + lay.inner_w),
+            self.map_raw_ly(lay.card.y + 67.0),
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            [0.35, 0.42, 0.56, 0.45],
+            [0.0, 0.0, 1.0, 0.0],
+        );
+
+        // 4. Saved Characters Quick-Switch Strip
+        let (pills, new_btn) = lay.profile_rects(state.profiles.len());
+        for (idx, (pill, del)) in pills.iter().enumerate() {
+            if let Some(p) = state.profiles.get(idx) {
+                let selected = state.username.eq_ignore_ascii_case(&p.name);
+                let hovered = pill.contains(state.hover_x, state.hover_y);
+                let bg = if selected {
+                    [0.24, 0.19, 0.08, 0.95]
+                } else if hovered {
+                    [0.14, 0.18, 0.27, 0.95]
+                } else {
+                    [0.10, 0.12, 0.19, 0.90]
+                };
+                let bd = if selected {
+                    [0.95, 0.74, 0.30, 0.95]
+                } else {
+                    [0.34, 0.42, 0.56, 0.75]
+                };
+                self.draw_ui_box(pill.x, pill.y, pill.w, pill.h, bg, bd, sc);
+                let short_name: String = p.name.chars().take(8).collect();
+                let tc = if selected {
+                    [1.0, 0.90, 0.56, 1.0]
+                } else {
+                    [0.84, 0.89, 0.96, 1.0]
+                };
+                self.draw_login_text(0, 0.92, pill.x + 6.0, pill.y + 5.0, tc, sc, &short_name);
+
+                let del_col = if del.contains(state.hover_x, state.hover_y) {
+                    [1.0, 0.42, 0.42, 1.0]
+                } else {
+                    [0.55, 0.60, 0.70, 0.75]
+                };
+                self.draw_login_text(0, 0.85, del.x + 3.0, pill.y + 5.5, del_col, sc, "x");
+            }
+        }
+        let new_hov = new_btn.contains(state.hover_x, state.hover_y);
+        self.draw_ui_box(
+            new_btn.x,
+            new_btn.y,
+            new_btn.w,
+            new_btn.h,
+            if new_hov { [0.15, 0.20, 0.30, 0.95] } else { [0.09, 0.12, 0.18, 0.88] },
+            [0.38, 0.48, 0.64, 0.75],
+            sc,
+        );
+        self.draw_login_text(0, 0.90, new_btn.x + 9.0, new_btn.y + 5.0, [0.76, 0.88, 1.0, 1.0], sc, "+ New");
+
+        // Helper closure-style rendering for the 3 text inputs
+        let blink_on = ((t * 2.1) as i32) % 2 == 0;
+        let masked_pass: String = "*".repeat(state.password.len());
+        let pass_display = if state.show_password {
+            state.password.as_str()
+        } else {
+            masked_pass.as_str()
+        };
+
+        let fields: [(&str, Rect, &str, &str, LoginField); 3] = [
+            ("Character Name", lay.user_box, state.username.as_str(), "Enter character name...", LoginField::Username),
+            ("Password", lay.pass_box, pass_display, "Enter account password...", LoginField::Password),
+            ("Server (host:port)", lay.server_box, state.server.as_str(), "127.0.0.1:5556", LoginField::Server),
+        ];
+
+        for (label, r, val, placeholder, kind) in fields {
+            let focused = state.focus == kind;
+            let lbl_col = if focused {
+                [0.98, 0.84, 0.46, 1.0]
+            } else {
+                [0.72, 0.79, 0.90, 0.95]
+            };
+            self.draw_login_text(0, 0.92, r.x, r.y - 14.0, lbl_col, sc, label);
+
+            let bg = if focused {
+                [0.09, 0.12, 0.19, 0.98]
+            } else {
+                [0.05, 0.065, 0.105, 0.94]
+            };
+            let bd = if focused {
+                [0.95, 0.74, 0.28, 0.98]
+            } else if r.contains(state.hover_x, state.hover_y) {
+                [0.52, 0.62, 0.78, 0.90]
+            } else {
+                [0.28, 0.35, 0.48, 0.82]
+            };
+            self.draw_ui_box(r.x, r.y, r.w, r.h, bg, bd, sc);
+
+            let end_x = if val.is_empty() {
+                self.draw_login_text(0, 1.0, r.x + 9.0, r.y + 7.5, [0.42, 0.48, 0.58, 0.85], sc, placeholder);
+                r.x + 9.0
+            } else {
+                self.draw_login_text(0, 1.05, r.x + 9.0, r.y + 7.0, [0.96, 0.97, 1.0, 1.0], sc, val)
+            };
+
+            if focused && blink_on {
+                let cx = (end_x + 1.5).min(r.x + r.w - 6.0);
+                self.push_quad_px(
+                    TexKey::White,
+                    BlendKind::Alpha,
+                    sc,
+                    self.map_raw_lx(cx),
+                    self.map_raw_ly(r.y + 5.5),
+                    self.map_raw_lx(cx + 1.6),
+                    self.map_raw_ly(r.y + r.h - 5.5),
+                    0.0,
+                    0.0,
+                    1.0,
+                    1.0,
+                    [1.0, 0.84, 0.42, 0.98],
+                    [0.0, 0.0, 1.0, 0.0],
+                );
+            }
+        }
+
+        // Show/Hide password button
+        let sp = lay.show_pass_btn;
+        let sp_hov = sp.contains(state.hover_x, state.hover_y);
+        self.draw_ui_box(
+            sp.x,
+            sp.y,
+            sp.w,
+            sp.h,
+            if sp_hov { [0.16, 0.20, 0.30, 0.95] } else { [0.09, 0.11, 0.18, 0.92] },
+            [0.34, 0.42, 0.56, 0.85],
+            sc,
+        );
+        let sp_lbl = if state.show_password { "Hide" } else { "Show" };
+        let sp_tw = self.measure_login_text(0, 0.95, sp_lbl);
+        self.draw_login_text(0, 0.95, sp.x + (sp.w - sp_tw) * 0.5, sp.y + 7.5, [0.80, 0.88, 0.98, 1.0], sc, sp_lbl);
+
+        // 5. Modern 2x2 Options Toggles
+        let toggles: [(Rect, &str, bool); 4] = [
+            (
+                lay.btn_windowed,
+                if state.windowed { "Display: Windowed" } else { "Display: Fullscreen" },
+                true,
+            ),
+            (
+                lay.btn_widescreen,
+                if state.widescreen { "Aspect: 16:9 Wide" } else { "Aspect: 4:3 Classic" },
+                state.widescreen,
+            ),
+            (
+                lay.btn_sound,
+                if state.enable_sound { "Audio: ON (WASAPI)" } else { "Audio: Muted" },
+                state.enable_sound,
+            ),
+            (
+                lay.btn_save_pwd,
+                if state.save_pwd { "Remember Login: ON" } else { "Remember Login: OFF" },
+                state.save_pwd,
+            ),
+        ];
+
+        for (r, txt, on) in toggles {
+            let hov = r.contains(state.hover_x, state.hover_y);
+            let bg = if on {
+                if hov { [0.12, 0.24, 0.22, 0.96] } else { [0.09, 0.18, 0.18, 0.92] }
+            } else if hov {
+                [0.16, 0.17, 0.23, 0.95]
+            } else {
+                [0.10, 0.11, 0.16, 0.90]
+            };
+            let bd = if on {
+                [0.34, 0.74, 0.62, 0.85]
+            } else {
+                [0.34, 0.38, 0.48, 0.75]
+            };
+            self.draw_ui_box(r.x, r.y, r.w, r.h, bg, bd, sc);
+            // Status dot
+            let dot_col = if on { [0.35, 0.95, 0.68, 1.0] } else { [0.55, 0.58, 0.66, 0.8] };
+            self.push_quad_px(
+                TexKey::White,
+                BlendKind::Alpha,
+                sc,
+                self.map_raw_lx(r.x + 9.0),
+                self.map_raw_ly(r.y + 10.0),
+                self.map_raw_lx(r.x + 15.0),
+                self.map_raw_ly(r.y + 16.0),
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                dot_col,
+                [0.0, 0.0, 1.0, 0.0],
+            );
+            let tc = if on { [0.88, 0.98, 0.94, 1.0] } else { [0.68, 0.72, 0.80, 1.0] };
+            self.draw_login_text(0, 0.95, r.x + 22.0, r.y + 6.5, tc, sc, txt);
+        }
+
+        // 6. Optimal Quality Locked Badge
+        let qb = lay.quality_bar;
+        self.draw_ui_box(qb.x, qb.y, qb.w, qb.h, [0.06, 0.14, 0.11, 0.88], [0.22, 0.52, 0.38, 0.75], sc);
+        let qtxt = "Optimal Engine Locked: Full Alpha  |  Smooth Wall & Floor Shading  |  16K Cache";
+        let qtw = self.measure_login_text(1, 0.96, qtxt);
+        self.draw_login_text(
+            1,
+            0.96,
+            qb.x + (qb.w - qtw) * 0.5,
+            qb.y + 6.0,
+            [0.62, 0.92, 0.76, 0.96],
+            sc,
+            qtxt,
+        );
+
+        // 7. Error or keyboard shortcut hint
+        if !state.error_msg.is_empty() {
+            let ew = self.measure_login_text(0, 0.92, &state.error_msg);
+            self.draw_login_text(
+                0,
+                0.92,
+                lay.ix + (lay.inner_w - ew) * 0.5,
+                lay.status_y,
+                [1.0, 0.42, 0.42, 1.0],
+                sc,
+                &state.error_msg,
+            );
+        } else {
+            let hint = "Enter: Play   |   Tab: Next Field   |   F11: Fullscreen   |   F12: In-Game Tuning";
+            let hw = self.measure_login_text(1, 0.94, hint);
+            self.draw_login_text(
+                1,
+                0.94,
+                lay.ix + (lay.inner_w - hw) * 0.5,
+                lay.status_y + 1.0,
+                [0.54, 0.62, 0.76, 0.90],
+                sc,
+                hint,
+            );
+        }
+
+        // 8. Primary PLAY CTA + Quit button
+        let pb = lay.btn_play;
+        let pb_hov = pb.contains(state.hover_x, state.hover_y);
+        self.draw_ui_box(
+            pb.x,
+            pb.y,
+            pb.w,
+            pb.h,
+            if pb_hov { [0.88, 0.62, 0.16, 0.98] } else { [0.72, 0.49, 0.12, 0.96] },
+            [1.0, 0.85, 0.42, 1.0],
+            sc,
+        );
+        let play_txt = "ENTER ASTONIA";
+        let ptw = self.measure_login_text(2, 1.15, play_txt);
+        self.draw_login_text(
+            2,
+            1.15,
+            pb.x + (pb.w - ptw) * 0.5,
+            pb.y + 11.0,
+            [0.06, 0.04, 0.01, 1.0],
+            sc,
+            play_txt,
+        );
+
+        let qbtn = lay.btn_quit;
+        let q_hov = qbtn.contains(state.hover_x, state.hover_y);
+        self.draw_ui_box(
+            qbtn.x,
+            qbtn.y,
+            qbtn.w,
+            qbtn.h,
+            if q_hov { [0.26, 0.13, 0.15, 0.95] } else { [0.14, 0.12, 0.16, 0.92] },
+            if q_hov { [0.90, 0.44, 0.44, 0.95] } else { [0.44, 0.36, 0.42, 0.82] },
+            sc,
+        );
+        let q_lbl = "Quit";
+        let qbw = self.measure_login_text(2, 1.05, q_lbl);
+        self.draw_login_text(
+            2,
+            1.05,
+            qbtn.x + (qbtn.w - qbw) * 0.5,
+            qbtn.y + 11.5,
+            [0.92, 0.82, 0.84, 1.0],
+            sc,
+            q_lbl,
+        );
+
+        self.submit_frame();
+    }
+
     pub unsafe fn present(&mut self) {
         self.update_fps();
         self.render_popups_and_overlay();
+        self.submit_frame();
+    }
+
+    unsafe fn submit_frame(&mut self) {
 
         // Upload scene uniforms (time, dynamic lights, moonlit night tint)
         let mut lights_arr = [PointLightGpu::zeroed(); MAX_POINT_LIGHTS];

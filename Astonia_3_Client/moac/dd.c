@@ -45,7 +45,7 @@ unsigned short int irgb_blend(unsigned short int a, unsigned short int b, int al
 
 int dd_usesysmem=0;     // set from outside
 int dd_usealpha=1;      // set from outside from 1 (full alpha) to 31(no alpha)
-int dd_windowed=0;      // set from outside
+int dd_windowed=1;      // set from outside (resizable windowed default)
 int dd_scale=1;         // windowed integer scale factor (1 or 2)
 int dd_maxtile=DD_VID32MB;   // (max=0xFFFD) maximum number of tiles this client should use (for multiclient sessions)
 int dd_gamma=8;
@@ -266,6 +266,7 @@ void dd_toggle_fullscreen(void)
                                 mi.rcMonitor.bottom-mi.rcMonitor.top,
                                 SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
                         sdl_fullscreen=1;
+                        dd_windowed=0;
                 }
         } else {
                 SetWindowLong(mainwnd,GWL_STYLE,sdl_saved_style ? sdl_saved_style : (WS_OVERLAPPEDWINDOW|WS_VISIBLE));
@@ -284,6 +285,7 @@ void dd_toggle_fullscreen(void)
                                 SWP_NOOWNERZORDER|SWP_FRAMECHANGED|SWP_SHOWWINDOW);
                 }
                 sdl_fullscreen=0;
+                dd_windowed=1;
         }
 }
 
@@ -634,7 +636,7 @@ int dd_init_cache(void)
         // perfect testing values for luzia max_imagecacge=100; max_systemcache=200; max_videocache=512;
 
         // imagecache
-        max_imagecache=1024;
+        max_imagecache=4096;
         imagecache=xcalloc(max_imagecache*sizeof(IMAGECACHE),MEM_GLOB);
         for (i=0; i<max_imagecache; i++) {
                 imagecache[i].sprite=SPRITE_NONE;
@@ -652,7 +654,7 @@ int dd_init_cache(void)
         for (i=0; i<IMA_HASH_SIZE; i++) ima_hash[i]=-1;
 
         // systemcache
-        max_systemcache=1024*10; //*20;
+        max_systemcache=1024*16;
         systemcache=xcalloc(max_systemcache*sizeof(SYSTEMCACHE),MEM_GLOB);
         for (i=0; i<max_systemcache; i++) {
                 systemcache[i].sprite=SPRITE_NONE;
