@@ -2,7 +2,7 @@
 #define TICKS           TPS             // needed in spell.h
 #define MPT             (1000/TPS)      // milliseconds per tick
 
-#define DIST		25
+#define DIST		36
 #define MAXCHARS	2048
 
 #define MAXEF		64

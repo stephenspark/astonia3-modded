@@ -50,7 +50,7 @@
 
 // define DIST if client.h wasn't loaded already
 #ifndef DIST
-#define DIST		25
+#define DIST		36
 #endif
 
 // *********** Server Status Variables *******

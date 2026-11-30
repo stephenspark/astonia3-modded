@@ -2115,7 +2115,7 @@ void editor_tinproc(int t, char *buf)
 
 //--------------------------
 
-#define MAXDIST		25
+#define MAXDIST		36
 #define SIZE		(MAXDIST*2+1)
 
 unsigned char lostab[SIZE][SIZE];

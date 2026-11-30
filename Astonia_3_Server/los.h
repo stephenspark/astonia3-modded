@@ -12,7 +12,7 @@ Added RCS tags
 
 */
 
-#define MAXDIST		25
+#define MAXDIST		36
 #define SIZE		(MAXDIST*2+1)
 
 struct los

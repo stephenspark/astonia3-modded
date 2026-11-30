@@ -41,7 +41,7 @@
 #define MAXEF		64
 
 #ifdef NEED_PLAYER_STRUCT
-#define OBUFSIZE	16384
+#define OBUFSIZE	65536
 
 #define MAXSCROLLBACK	8192
 

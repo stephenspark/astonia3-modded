@@ -10,7 +10,7 @@
  */
 
 #ifndef DIST
-#define DIST		25
+#define DIST		36
 #endif
 
 #define CMF_LIGHT	(1+2+4+8)
