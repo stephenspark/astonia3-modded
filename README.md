@@ -1,6 +1,9 @@
 # Astonia 3 Modded (Docker Edition)
 
-A modded, Dockerized fork of [eddoww/astonia3](https://github.com/eddoww/astonia3) designed to run a local or private **Astonia 3** server in minutes without fighting legacy CentOS 7 / MySQL 3.23 setups—paired with quality-of-life, latency, and modern Windows fixes for the client.
+A modded, Dockerized fork of [eddoww/astonia3](https://github.com/eddoww/astonia3) designed to run a local or private **Astonia 3** server in minutes without fighting legacy CentOS 7 / MySQL 3.23 setups—paired with a native 64-bit Rust `wgpu` HD remaster, dynamic ultrawide viewport, forged-iron modern HUD, and solo AI companions.
+
+![Astonia 3 Modded — Rust wgpu Remaster & Modern Forged-Iron HUD](docs/screenshot_remaster.jpg)
+*21:9 Dynamic Native viewport in Cameron at dusk — Vulkan HDR lighting, 2.5D ray-traced shadows, floating GPU particles, live radar minimap, and the forged-iron & brass Modern HUD.*
 
 > For the original upstream project, see [eddoww/astonia3](https://github.com/eddoww/astonia3). Quick references also live in [Astonia_3_Server/readme.md](Astonia_3_Server/readme.md) and [Astonia_3_Client/readme.md](Astonia_3_Client/readme.md).
 
