@@ -52,7 +52,7 @@ struct lib
 	time_t time;
 
 	void *handle;
-	int (*driver)(int type,int nr,int obj,int ret,int last_action);
+	int (*driver)(int type,int nr,int obj,intptr_t ret,int last_action);
 };
 
 static struct lib *libs=NULL;
@@ -177,11 +177,11 @@ void exit_lib(void)
 	xfree(libs);
 }
 
-int char_driver(int nr,int type,int cn,int ret,int last_action)
+int char_driver(int nr,int type,int cn,intptr_t ret,int last_action)
 {
 	int n,val=0;
 
-        if (nr==0) { if (type==0) player_driver(cn,ret,last_action); return 1; }
+        if (nr==0) { if (type==0) player_driver(cn,(int)ret,last_action); return 1; }
 
 	if (nr<0 || nr>=MAXDRV) {
 		elog("ERROR: Character driver %d out of bounds",nr);

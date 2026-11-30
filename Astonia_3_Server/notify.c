@@ -65,7 +65,7 @@ struct msg *alloc_msg(void)
 void free_msg(struct msg *msg)
 {
 	if (!msg->type) {
-		elog("trying to free already free notify msg. message=%p (%d %d %d %d)",msg,msg->type,msg->dat1,msg->dat2,msg->dat3);
+		elog("trying to free already free notify msg. message=%p (%d %lld %lld %lld)",msg,msg->type,(long long)msg->dat1,(long long)msg->dat2,(long long)msg->dat3);
 		btrace("free_msg");
 		return;
 	}
@@ -82,12 +82,12 @@ void free_msg(struct msg *msg)
 void add_msg(int cn,struct msg *msg)
 {
 	if (cn<1 || cn>=MAXCHARS) {
-		elog("illegal add_msg: cn=%d, type=%d, dat=%d,%d,%d",cn,msg->type,msg->dat1,msg->dat2,msg->dat3);
+		elog("illegal add_msg: cn=%d, type=%d, dat=%lld,%lld,%lld",cn,msg->type,(long long)msg->dat1,(long long)msg->dat2,(long long)msg->dat3);
 		btrace("add_msg");
 		return;
 	}
 	if (!ch[cn].flags) {
-		elog("illegal add_msg: ch[%d].flags=0, type=%d, dat=%d,%d,%d",cn,msg->type,msg->dat1,msg->dat2,msg->dat3);
+		elog("illegal add_msg: ch[%d].flags=0, type=%d, dat=%lld,%lld,%lld",cn,msg->type,(long long)msg->dat1,(long long)msg->dat2,(long long)msg->dat3);
 		btrace("add_msg");
 		return;
 	}
@@ -105,7 +105,7 @@ void del_msg(int cn,struct msg *msg)
 	struct msg *prev,*next;
 
 	if (!msg->type) {
-		elog("trying to free already free notify msg. char=%s (%d), message=%p (%d %d %d %d)",ch[cn].name,cn,msg,msg->type,msg->dat1,msg->dat2,msg->dat3);
+		elog("trying to free already free notify msg. char=%s (%d), message=%p (%d %lld %lld %lld)",ch[cn].name,cn,msg,msg->type,(long long)msg->dat1,(long long)msg->dat2,(long long)msg->dat3);
 		btrace("del_msg");
 		return;
 	}
@@ -120,7 +120,7 @@ void del_msg(int cn,struct msg *msg)
         else next->prev=prev;	
 }
 
-void notify_char(int cn,int type,int dat1,int dat2,int dat3)
+void notify_char(int cn,int type,intptr_t dat1,intptr_t dat2,intptr_t dat3)
 {
 	struct msg *msg;
 
@@ -134,7 +134,7 @@ void notify_char(int cn,int type,int dat1,int dat2,int dat3)
 	add_msg(cn,msg);
 }
 
-void notify_area(int xc,int yc,int type,int dat1,int dat2,int dat3)
+void notify_area(int xc,int yc,int type,intptr_t dat1,intptr_t dat2,intptr_t dat3)
 {
 	int x,y,xs,xe,ys,ye,cn;
 	unsigned long long prof;
@@ -159,7 +159,7 @@ void notify_area(int xc,int yc,int type,int dat1,int dat2,int dat3)
 	prof_stop(18,prof);
 }
 
-void notify_area_shout(int xc,int yc,int type,int dat1,int dat2,int dat3)
+void notify_area_shout(int xc,int yc,int type,intptr_t dat1,intptr_t dat2,intptr_t dat3)
 {
 	int x,y,xs,xe,ys,ye,cn;
 	unsigned long long prof;
@@ -204,7 +204,7 @@ void remove_message(int cn,struct msg *msg)
 	free_msg(msg);
 }
 
-void notify_all(int type,int dat1,int dat2,int dat3)
+void notify_all(int type,intptr_t dat1,intptr_t dat2,intptr_t dat3)
 {
 	int cn;
 

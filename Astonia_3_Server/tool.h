@@ -36,11 +36,27 @@ int get_surround_attack_skill(int cn);
 int get_parry_skill(int cn);
 int die(int cnt,int sides);
 
-#define EXP_MULTIPLIER		100
-#define GOLD_MULTIPLIER		50
-#define MILITARY_MULTIPLIER	50
-#define SKILL_MAX		500
-#define PLAYER_SPEED_BONUS	360
+#define DEFAULT_EXP_MULTIPLIER		100
+#define DEFAULT_GOLD_MULTIPLIER		50
+#define DEFAULT_MILITARY_MULTIPLIER	50
+#define DEFAULT_SKILL_MAX		500
+#define DEFAULT_PLAYER_SPEED_BONUS	360
+#define DEFAULT_AUTO_VIP		1
+
+extern int exp_multiplier;
+extern int gold_multiplier;
+extern int military_multiplier;
+extern int skill_max;
+extern int player_speed_bonus;
+extern int auto_vip;
+
+void init_mod_config(void);
+
+#define EXP_MULTIPLIER		(exp_multiplier)
+#define GOLD_MULTIPLIER		(gold_multiplier)
+#define MILITARY_MULTIPLIER	(military_multiplier)
+#define SKILL_MAX		(skill_max)
+#define PLAYER_SPEED_BONUS	(player_speed_bonus)
 
 int exp2level(int val);
 int level2exp(int level);

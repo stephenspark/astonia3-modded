@@ -13,6 +13,7 @@ Added RCS tags
 */
 
 #include <unistd.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -128,9 +129,9 @@ void *xmalloc(int size, int ID)
 	struct mem_block *mem;
 
 #ifdef DEBUG
-	mem=smalloc(size+sizeof(struct mem_block)+32,ID);
+	mem=malloc(size+sizeof(struct mem_block)+32);
 #else
-	mem=smalloc(size+sizeof(struct mem_block),ID);
+	mem=malloc(size+sizeof(struct mem_block));
 #endif
 	if (!mem) return NULL;
 
@@ -170,9 +171,9 @@ void *xrealloc(void *ptr,int size,int ID)
 	rem_block(mem);
 
 #ifdef DEBUG
-	mem=srealloc(mem,size+sizeof(struct mem_block)+32,ID);
+	mem=realloc(mem,size+sizeof(struct mem_block)+32);
 #else
-	mem=srealloc(mem,size+sizeof(struct mem_block),ID);
+	mem=realloc(mem,size+sizeof(struct mem_block));
 #endif
 	if (!mem) return NULL;
 
@@ -193,6 +194,7 @@ void xfree(void *ptr)
 {
 	struct mem_block *mem;
 
+	if (!ptr) return;
 	mem=(void*)((char*)(ptr)-sizeof(struct mem_block));
 
 #ifdef DEBUG
@@ -242,7 +244,7 @@ void xfree(void *ptr)
 
         rem_block(mem);
 
-	sfree(mem);
+	free(mem);
 }
 
 void *xstrdup(char *src,int ID)
@@ -426,7 +428,7 @@ int init_smalloc(void)
 	};
 
 	for (n=0,addr=0x50000000; n<32; n++) {
-		reg_addr[n].start=(void*)addr;
+		reg_addr[n].start=(void*)(uintptr_t)addr;
 		reg_addr[n].size=sizes[n];
 		addr+=sizes[n];
 		/*printf("%s: start=%p, size=%.2fM, end=%p\n",

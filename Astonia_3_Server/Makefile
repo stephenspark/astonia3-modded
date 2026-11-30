@@ -28,11 +28,11 @@ runtime/37/arkhata.dll create_account create_character
 
 CC=gcc
 DEBUG=-g
-CFLAGS=-Wall -Wshadow -Wno-pointer-sign -O3 $(DEBUG) -fno-strict-aliasing -m32 -DSTAFF -fcommon
-LDFLAGS=-O $(DEBUG) -m32 -L/usr/lib/mysql
-LDRFLAGS=-O $(DEBUG) -m32 -rdynamic -L/usr/lib/mysql
-DDFLAGS=-O $(DEBUG) -m32 -fPIC -shared
-DFLAGS=$(CFLAGS) -m32 -fPIC
+CFLAGS=-Wall -Wshadow -Wno-pointer-sign -O3 $(DEBUG) -fno-strict-aliasing -DSTAFF -fcommon
+LDFLAGS=-O $(DEBUG) -L/usr/lib/mysql
+LDRFLAGS=-O $(DEBUG) -rdynamic -L/usr/lib/mysql
+DDFLAGS=-O $(DEBUG) -fPIC -shared
+DFLAGS=$(CFLAGS) -fPIC
 DATE=`date +%y%m%d%H`
 
 OBJS=.obj/server.o .obj/io.o .obj/libload.o .obj/tool.o .obj/sleep.o \
@@ -103,8 +103,8 @@ server:	$(OBJS)
 .obj/player_driver.o:	player_driver.c server.h do.h log.h io.h client.h map.h database.h create.h see.h notify.h player_driver.h los.h effect.h talk.h drvlib.h direction.h drdata.h act.h command.h container.h date.h skill.h store.h libload.h death.h tool.h sector.h
 	$(CC) $(CFLAGS) -o .obj/player_driver.o -c player_driver.c
 
-.obj/rdtsc.o:		rdtsc.S
-	$(CC) $(CFLAGS) -o .obj/rdtsc.o -c rdtsc.S
+.obj/rdtsc.o:		rdtsc.c
+	$(CC) $(CFLAGS) -o .obj/rdtsc.o -c rdtsc.c
 
 .obj/los.o:		los.c server.h log.h light.h mem.h sector.h los.h
 	$(CC) $(CFLAGS) -o .obj/los.o -c los.c

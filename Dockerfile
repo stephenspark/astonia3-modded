@@ -1,4 +1,4 @@
-FROM --platform=linux/386 debian:bookworm-slim AS builder
+FROM debian:bookworm-slim AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -21,7 +21,7 @@ RUN mkdir -p .obj \
         runtime/32 runtime/33 runtime/34 runtime/35 runtime/36 runtime/37 \
     && make -j"$(nproc)"
 
-FROM --platform=linux/386 debian:bookworm-slim
+FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -54,6 +54,12 @@ ENV MYSQL_HOST=db \
     MYSQL_PASSWORD=flni1sbu \
     SERVER_IP=127.0.0.1 \
     ENABLE_UPDATE_SERVER=1 \
+    EXP_MULTIPLIER=100 \
+    GOLD_MULTIPLIER=50 \
+    MILITARY_MULTIPLIER=50 \
+    SKILL_MAX=500 \
+    PLAYER_SPEED_BONUS=360 \
+    AUTO_VIP=1 \
     AREAS="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 22 23 24 25 26 28 29 30 31 32 33 34 36 37"
 
 EXPOSE 5554 5556-5599 6214

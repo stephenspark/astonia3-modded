@@ -110,6 +110,8 @@
 #include "date.h"
 #include "club.h"
 #include "badip.h"
+#include "depot.h"
+#include "disk32.h"
 
 #define DT_QUERY		1
 #define DT_LOAD			2
@@ -401,11 +403,12 @@ int save_char(int cn,int area)
 {
 	int size,expandto,add;
 
-        unsigned char cdata[sizeof(struct character)],idata[sizeof(struct item)*(INVENTORYSIZE+1)],ddata[MAXDRDATA];
+        unsigned char cdata[CHAR_DISK32_SIZE],idata[ITEM_DISK32_SIZE*(INVENTORYSIZE+1)],ddata[MAXDRDATA];
 	unsigned char cbuf[sizeof(cdata)*2],ibuf[sizeof(idata)*2],dbuf[sizeof(ddata)*2];
 	unsigned char buf[sizeof(cbuf)+sizeof(ibuf)+sizeof(dbuf)+80];
 	int n,in,ilen=0,dlen=0;
-	struct item *itmp;
+	struct item_disk32 *itmp;
+	struct item cur_item;
 	struct data *dat;
 
 	if (ch[cn].ID==0) {
@@ -416,35 +419,43 @@ int save_char(int cn,int area)
 
         //xlog("save char %s (%d, ID=%d)",ch[cn].name,cn,ch[cn].ID);
 
-	// character data
-	memcpy(cdata,ch+cn,sizeof(struct character));
+	// character data (32-bit compatible layout)
+	pack_char_disk32(ch+cn,(struct char_disk32 *)cdata);
 
-	// items
-	itmp=(void*)(idata);
+	// items (32-bit compatible layout)
+	itmp=(struct item_disk32 *)(idata);
 
 	for (n=0; n<INVENTORYSIZE; n++) {		
 		if ((in=ch[cn].item[n])) {
-			*itmp=it[in]; ilen+=sizeof(struct item);
-			if (IDR_ISSPELL(itmp->driver)) {	// make drdata contain the remaining duration
-				*(signed long*)(itmp->drdata)-=ticker;
-				*(signed long*)(itmp->drdata+4)-=ticker;
-				//xlog("save: remembering time for spell. time left: %ld ticks",*(unsigned long*)(itmp->drdata));
+			cur_item=it[in];
+			if (IDR_ISSPELL(cur_item.driver)) {	// make drdata contain the remaining duration
+				*(int32_t*)(cur_item.drdata)-=ticker;
+				*(int32_t*)(cur_item.drdata+4)-=ticker;
 			}
-			itmp++;
+			pack_item_disk32(&cur_item,itmp++);
+			ilen+=ITEM_DISK32_SIZE;
 		}
 	}
 
 	if ((in=ch[cn].citem)) {
-		*itmp++=it[in]; ilen+=sizeof(struct item);
+		pack_item_disk32(&it[in],itmp++);
+		ilen+=ITEM_DISK32_SIZE;
 	}
 
 	// drdata aka ppd
 	for (dat=ch[cn].dat; dat; dat=dat->next) {
 		if (!(dat->ID&PERSISTENT_PLAYER_DATA)) continue;
 
-		*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
-		*(unsigned int*)(ddata+dlen)=dat->size; dlen+=4;
-		memcpy(ddata+dlen,dat->data,dat->size); dlen+=dat->size;
+		if (dat->ID==DRD_DEPOT_PPD) {
+			*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
+			*(unsigned int*)(ddata+dlen)=DEPOT_DISK32_SIZE; dlen+=4;
+			pack_depot_disk32((const struct depot_ppd *)dat->data,ddata+dlen);
+			dlen+=DEPOT_DISK32_SIZE;
+		} else {
+			*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
+			*(unsigned int*)(ddata+dlen)=dat->size; dlen+=4;
+			memcpy(ddata+dlen,dat->data,dat->size); dlen+=dat->size;
+		}
 
 		//xlog("ppd: id=%d, size=%d",(dat->ID&0xffff),dat->size);
 	}
@@ -452,7 +463,7 @@ int save_char(int cn,int area)
 	// pad all records in the database to a multiple of 8192 bytes:
 	// calculate the size the record will have in the database (mysql sucks soo bad)
 	// the three blocks plus the name plus the fixed size stuff
-        size=sizeof(struct character)+ilen+dlen+strlen(ch[cn].name)+15*4+1+3*2+1 +6;
+        size=CHAR_DISK32_SIZE+ilen+dlen+strlen(ch[cn].name)+15*4+1+3*2+1 +6;
 	
 	// empty INTs are not written:
 	if (!ch[cn].karma) size-=4;
@@ -475,7 +486,7 @@ int save_char(int cn,int area)
 		}
 	}
 
-	mysql_real_escape_string(&mysql,cbuf,cdata,sizeof(struct character));
+	mysql_real_escape_string(&mysql,cbuf,cdata,CHAR_DISK32_SIZE);
 	mysql_real_escape_string(&mysql,ibuf,idata,ilen);
 	mysql_real_escape_string(&mysql,dbuf,ddata,dlen);
 
@@ -626,44 +637,53 @@ int save_char_new(int cn,int area)
 {
 	int size,expandto,add;
 
-        unsigned char cdata[sizeof(struct character)],idata[sizeof(struct item)*(INVENTORYSIZE+1)],ddata[MAXDRDATA];
+        unsigned char cdata[CHAR_DISK32_SIZE],idata[ITEM_DISK32_SIZE*(INVENTORYSIZE+1)],ddata[MAXDRDATA];
 	unsigned char cbuf[sizeof(cdata)*2],ibuf[sizeof(idata)*2],dbuf[sizeof(ddata)*2];
 	unsigned char buf[sizeof(cbuf)+sizeof(ibuf)+sizeof(dbuf)+80];
 	int n,in,ilen=0,dlen=0,clen=0;
-	struct item *itmp;
+	struct item_disk32 *itmp;
+	struct item cur_item;
 	struct data *dat;
 
         //xlog("save char %s (%d, ID=%d)",ch[cn].name,cn,ch[cn].ID);
 
-	// character data
-	memcpy(cdata,ch+cn,sizeof(struct character));
+	// character data (32-bit compatible layout)
+	pack_char_disk32(ch+cn,(struct char_disk32 *)cdata);
 
-	// items
-	itmp=(void*)(idata);
+	// items (32-bit compatible layout)
+	itmp=(struct item_disk32 *)(idata);
 
 	for (n=0; n<INVENTORYSIZE; n++) {		
 		if ((in=ch[cn].item[n])) {
-			*itmp=it[in]; ilen+=sizeof(struct item);
-			if (IDR_ISSPELL(itmp->driver)) {	// make drdata contain the remaining duration
-				*(signed long*)(itmp->drdata)-=ticker;
-				*(signed long*)(itmp->drdata+4)-=ticker;
-				//xlog("save: remembering time for spell. time left: %ld ticks",*(unsigned long*)(itmp->drdata));
+			cur_item=it[in];
+			if (IDR_ISSPELL(cur_item.driver)) {	// make drdata contain the remaining duration
+				*(int32_t*)(cur_item.drdata)-=ticker;
+				*(int32_t*)(cur_item.drdata+4)-=ticker;
 			}
-			itmp++;
+			pack_item_disk32(&cur_item,itmp++);
+			ilen+=ITEM_DISK32_SIZE;
 		}
 	}
 
 	if ((in=ch[cn].citem)) {
-		*itmp++=it[in]; ilen+=sizeof(struct item);
+		pack_item_disk32(&it[in],itmp++);
+		ilen+=ITEM_DISK32_SIZE;
 	}
 
 	// drdata aka ppd
 	for (dat=ch[cn].dat; dat; dat=dat->next) {
 		if (!(dat->ID&PERSISTENT_PLAYER_DATA)) continue;
 
-		*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
-		*(unsigned int*)(ddata+dlen)=dat->size; dlen+=4;
-		memcpy(ddata+dlen,dat->data,dat->size); dlen+=dat->size;
+		if (dat->ID==DRD_DEPOT_PPD) {
+			*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
+			*(unsigned int*)(ddata+dlen)=DEPOT_DISK32_SIZE; dlen+=4;
+			pack_depot_disk32((const struct depot_ppd *)dat->data,ddata+dlen);
+			dlen+=DEPOT_DISK32_SIZE;
+		} else {
+			*(unsigned int*)(ddata+dlen)=dat->ID; dlen+=4;
+			*(unsigned int*)(ddata+dlen)=dat->size; dlen+=4;
+			memcpy(ddata+dlen,dat->data,dat->size); dlen+=dat->size;
+		}
 
 		//xlog("ppd: id=%d, size=%d",dat->ID,dat->size);
 	}
@@ -682,7 +702,7 @@ int save_char_new(int cn,int area)
 
 	// ch.current_area and ch.current_mirror are not added if set, the field spacer is used to deal with those
 
-        clen=compress_escape_string(&mysql,cbuf,cdata,sizeof(struct character));
+        clen=compress_escape_string(&mysql,cbuf,cdata,CHAR_DISK32_SIZE);
 	ilen=compress_escape_string(&mysql,ibuf,idata,ilen);
 	dlen=compress_escape_string(&mysql,dbuf,ddata,dlen);
 
@@ -1862,96 +1882,89 @@ void tick_login(void)
 			return;
 		}
 		
-		// character data
-		copy_char(ch+cn,(void*)login.chr);
+		// character data (unpack from 32-bit disk layout)
+		{
+			struct character tmp_chr;
+			unpack_char_disk32((const struct char_disk32 *)login.chr,&tmp_chr);
+			copy_char(ch+cn,&tmp_chr);
+		}
 		ch[cn].serial=sercn++;
 		ch[cn].ef[0]=ch[cn].ef[1]=ch[cn].ef[2]=ch[cn].ef[3]=0;
 
-		// items
-		itmp=(void*)(login.itm);
+		// items (unpack from 32-bit disk layout)
+		{
+			const struct item_disk32 *idisk=(const struct item_disk32 *)(login.itm);
+			struct item cur_item;
+			(void)itmp;
 
-		for (n=0; n<INVENTORYSIZE; n++) {
-                        if (ch[cn].item[n]) {
-				if (IDR_DONTSAVE(itmp->driver) || (itmp->flags&IF_LABITEM)) {
-					itmp++;
-					ch[cn].item[n]=0;
-					continue;
-				}
-				in=alloc_item();
-				if (!in) {
-					// should destroy character and items !!!
-					elog("tick_login(): could not alloc item");
-					xfree(login.chr); xfree(login.itm); xfree(login.ppd);
-					login_failed();
-					return;
-				}	
-
-				it[in]=*itmp++;
-				it[in].carried=cn;
-				it[in].x=it[in].y=it[in].contained=0;
-				it[in].serial=serin++;
-
-                                if (!(it[in].flags)) {
-                                        elog("trying to load already free item %s for %s",it[in].name,ch[cn].name);
-                                        it[in].flags=IF_USED;
-                                        free_item(in);
-                                        ch[cn].item[n]=0;
-                                        continue;
-                                }
-                                if (IDR_ISSPELL(it[in].driver)) {
-                                        *(signed long*)(it[in].drdata)+=ticker;
-					*(signed long*)(it[in].drdata+4)+=ticker;
-					create_spell_timer(cn,in,n);					
-				} else {
-					if (it[in].driver) {
-                                                call_item(it[in].driver,in,0,ticker+1);
+			for (n=0; n<INVENTORYSIZE; n++) {
+				if (ch[cn].item[n]) {
+					unpack_item_disk32(idisk++,&cur_item);
+					if (IDR_DONTSAVE(cur_item.driver) || (cur_item.flags&IF_LABITEM)) {
+						ch[cn].item[n]=0;
+						continue;
 					}
+					in=alloc_item();
+					if (!in) {
+						// should destroy character and items !!!
+						elog("tick_login(): could not alloc item");
+						xfree(login.chr); xfree(login.itm); xfree(login.ppd);
+						login_failed();
+						return;
+					}	
+
+					it[in]=cur_item;
+					it[in].carried=cn;
+					it[in].x=it[in].y=it[in].contained=0;
+					it[in].serial=serin++;
+
+					if (!(it[in].flags)) {
+						elog("trying to load already free item %s for %s",it[in].name,ch[cn].name);
+						it[in].flags=IF_USED;
+						free_item(in);
+						ch[cn].item[n]=0;
+						continue;
+					}
+					if (IDR_ISSPELL(it[in].driver)) {
+						*(int32_t*)(it[in].drdata)+=ticker;
+						*(int32_t*)(it[in].drdata+4)+=ticker;
+						create_spell_timer(cn,in,n);					
+					} else {
+						if (it[in].driver) {
+							call_item(it[in].driver,in,0,ticker+1);
+						}
+					}
+
+					ch[cn].item[n]=in;
+
+					set_legacy_item_lvl(in,cn);
 				}
-				
-				/*// !!! hack to change sprites of legacy items !!!
-				if (it[in].sprite>64000) {
-					if (it[in].sprite>=100000) {
-						it[in].sprite=it[in].sprite-100000+50000;
-					} else xlog("strange item sprite found for %s: %s %d",ch[cn].name,it[in].name,it[in].sprite);
-				}
-
-				// !!! hack to remove max_damage and cur_damage values !!! //
-				if (*(unsigned int*)(&it[in].min_level)==2500 || *(unsigned int*)(&it[in].min_level)==100) {
-					it[in].min_level=0;
-					it[in].max_level=0;
-					it[in].needs_class=0;
-					it[in].expire_sn=0;
-				}*/
-
-                                ch[cn].item[n]=in;
-
-				set_legacy_item_lvl(in,cn);
 			}
-		}
-		if (ch[cn].citem) {
-			if (IDR_DONTSAVE(itmp->driver) || (itmp->flags&IF_LABITEM)) {
-				itmp++;
-				ch[cn].citem=0;
-			} else {
-				in=alloc_item();
-				if (!in) {
-					// should destroy character and items !!!
-					elog("tick_login(): could not alloc item");
-					xfree(login.chr); xfree(login.itm); xfree(login.ppd);
-					login_failed();
-					return;
-				}	
-	
-				it[in]=*itmp++;
-				it[in].carried=cn;
-				it[in].x=it[in].y=it[in].contained=0;
-	
-				ch[cn].citem=in;
+			if (ch[cn].citem) {
+				unpack_item_disk32(idisk++,&cur_item);
+				if (IDR_DONTSAVE(cur_item.driver) || (cur_item.flags&IF_LABITEM)) {
+					ch[cn].citem=0;
+				} else {
+					in=alloc_item();
+					if (!in) {
+						// should destroy character and items !!!
+						elog("tick_login(): could not alloc item");
+						xfree(login.chr); xfree(login.itm); xfree(login.ppd);
+						login_failed();
+						return;
+					}	
+		
+					it[in]=cur_item;
+					it[in].carried=cn;
+					it[in].x=it[in].y=it[in].contained=0;
+		
+					ch[cn].citem=in;
 
-				set_legacy_item_lvl(in,cn);
-	
-				if (it[in].driver) {
-                                        call_item(it[in].driver,in,0,ticker+1);
+					set_legacy_item_lvl(in,cn);
+		
+					if (it[in].driver) {
+						call_item(it[in].driver,in,0,ticker+1);
+					}
 				}
 			}
 		}
@@ -1963,7 +1976,10 @@ void tick_login(void)
                         ppd_id=*(unsigned int*)(login.ppd+pos); pos+=4;
 			ppd_size=*(unsigned int*)(login.ppd+pos); pos+=4;
 
-                        if (ppd_id!=DRD_JUNK_PPD) {
+                        if (ppd_id==DRD_DEPOT_PPD) {
+				ppd=set_data(cn,ppd_id,sizeof(struct depot_ppd));
+				unpack_depot_disk32(login.ppd+pos,ppd_size,(struct depot_ppd *)ppd);
+			} else if (ppd_id!=DRD_JUNK_PPD) {
 				ppd=set_data(cn,ppd_id,ppd_size);
 				memcpy(ppd,login.ppd+pos,ppd_size);
 			}
@@ -2008,8 +2024,14 @@ void tick_login(void)
 	ch[cn].regen_ticker=0;
 	ch[cn].last_regen=ticker;
         ch[cn].player=0;
-	ch[cn].paid_till=max(login.paid_till,time_now+60*60*24*365);
-	ch[cn].flags|=CF_PAID;
+	if (auto_vip) {
+		ch[cn].paid_till=max(login.paid_till,time_now+60*60*24*365);
+		ch[cn].flags|=CF_PAID;
+	} else {
+		ch[cn].paid_till=login.paid_till;
+		if (login.paid) ch[cn].flags|=CF_PAID;
+		else ch[cn].flags&=~CF_PAID;
+	}
 	
 	if (!ch[cn].prof[P_THIEF]) ch[cn].flags&=~CF_THIEFMODE;
 
@@ -2395,7 +2417,7 @@ static void load_char(char *name,char *password)
 	
 		//xlog("chr.len=%ld, itm.len=%ld, ppd.len=%ld, total=%d",len[1],len[2],len[8],len[1]+len[2]+len[8]);
 	
-		login.chr=xcalloc(max(sizeof(struct character),len[1]),IM_DATABASE);
+		login.chr=xcalloc(max(CHAR_DISK32_SIZE,(int)len[1]),IM_DATABASE);
 		login.itm=xmalloc(len[2],IM_DATABASE);
 		login.ppd=xmalloc(len[8],IM_DATABASE);
 	
@@ -2422,7 +2444,7 @@ static void load_char(char *name,char *password)
 		memcpy(login.itm,row[2],len[2]);
 		memcpy(login.ppd,row[8],len[8]);
 	} else {
-		login.chr=xcalloc(max(sizeof(struct character),*(unsigned int*)(row[1]+4)),IM_DATABASE);
+		login.chr=xcalloc(max(CHAR_DISK32_SIZE,(int)*(unsigned int*)(row[1]+4)),IM_DATABASE);
 		login.itm=xmalloc(*(unsigned int*)(row[2]+4),IM_DATABASE);
 		login.ppd=xmalloc(*(unsigned int*)(row[8]+4),IM_DATABASE);
 	
@@ -2967,7 +2989,7 @@ void karmalog_s(int rID,struct punishment *pun,int cID,int date,int ID,int uID)
 	lookup_ID(name,cID);
 	lookup_ID(offender,uID);
 	
-	tm=localtime((void*)&date);
+	{ time_t tt=(time_t)date; tm=localtime(&tt); }
 
 	tell_chat(0,rID,1,"%s, %d Karma from %s for %s at %02d:%02d:%02d.",
 		  offender,
@@ -3118,7 +3140,7 @@ void db_read_clanlog(char *query)
 		if (clan_serial(cnr)==serial && get_clan_name(cnr)) strcpy(clan_name,get_clan_name(cnr));
 		else sprintf(clan_name,"Former clan %d",cnr);
 
-		tm=localtime((time_t*)&date);
+		{ time_t tt=(time_t)date; tm=localtime(&tt); }
 		
 		cnt++;
 		if (cnt>50) {
@@ -3258,10 +3280,11 @@ void db_rescue_char(char *IDstring)
 	int ID;
 	MYSQL_RES *result;
 	MYSQL_ROW row;
-	unsigned char cbuf[sizeof(struct character)*2];
+	unsigned char cbuf[CHAR_DISK32_SIZE*2];
 	char buf[256+sizeof(cbuf)];
 	int current_area,allowed_area,mirror,current_mirror;
-	struct character *tmp;
+	struct character tmp_chr,*tmp=&tmp_chr;
+	struct char_disk32 cdisk;
 	unsigned long *len;
 
         ID=atoi(IDstring);
@@ -3307,7 +3330,7 @@ void db_rescue_char(char *IDstring)
 
 	len=mysql_fetch_lengths(result);
 
-	if (len[0]!=sizeof(struct character)) {
+	if (len[0]!=CHAR_DISK32_SIZE) {
 		mysql_free_result_cnt(result);
 		mysql_query_con(&mysql,"unlock tables");
 		xlog("rescue: char size wrong");
@@ -3318,7 +3341,7 @@ void db_rescue_char(char *IDstring)
 	allowed_area=atoi(row[2]);
 	mirror=atoi(row[3]);
 	current_mirror=atoi(row[4]);
-	tmp=(void*)(row[0]);
+	unpack_char_disk32((const struct char_disk32 *)row[0],tmp);
 
 	if (get_area(3,mirror,NULL,NULL)) {
 		current_area=0;
@@ -3352,7 +3375,8 @@ void db_rescue_char(char *IDstring)
 
 	mysql_free_result_cnt(result);
 
-	mysql_real_escape_string(&mysql,cbuf,(void*)tmp,sizeof(struct character));
+	pack_char_disk32(tmp,&cdisk);
+	mysql_real_escape_string(&mysql,cbuf,cdisk.raw,CHAR_DISK32_SIZE);
 	sprintf(buf,"update chars set current_area=%d,allowed_area=%d,current_mirror=%d,chr='%s',spacer=44 where ID=%d",
 		current_area,
 		allowed_area,

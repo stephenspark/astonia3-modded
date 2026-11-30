@@ -58,6 +58,7 @@ void ilog(char *format,...)
         va_list args;
         char buf[1024];
         struct tm *tm;
+        time_t t;
 
 	if (!infofp) return;
 
@@ -66,7 +67,8 @@ void ilog(char *format,...)
         vsnprintf(buf,1024,format,args);
         va_end(args);
 
-        tm=localtime((time_t*)&time_now);
+        t=(time_t)time_now;
+        tm=localtime(&t);
         fprintf(infofp,"%02d.%02d.%02d %02d:%02d:%02d [%03d-%02d]: %s\n",
 		tm->tm_mday,tm->tm_mon+1,tm->tm_year-100,tm->tm_hour,tm->tm_min,tm->tm_sec,areaID,areaM,
 		buf);
@@ -83,6 +85,7 @@ void elog(char *format,...)
         va_list args;
         char buf[1024];
         struct tm *tm;
+        time_t t;
 
 	pthread_mutex_lock(&log_mutex);
 	last_error=time_now;
@@ -91,7 +94,8 @@ void elog(char *format,...)
         vsnprintf(buf,1024,format,args);
         va_end(args);
 
-        tm=localtime((time_t*)&time_now);
+        t=(time_t)time_now;
+        tm=localtime(&t);
         fprintf(errorfp,"%02d.%02d.%02d %02d:%02d:%02d [%03d-%02d]: %s\n",
 		tm->tm_mday,tm->tm_mon+1,tm->tm_year-100,tm->tm_hour,tm->tm_min,tm->tm_sec,areaID,areaM,
 		buf);
@@ -108,13 +112,15 @@ void xlog(char *format,...)
         va_list args;
         char buf[1024];
         struct tm *tm;
+        time_t t;
 
 	pthread_mutex_lock(&log_mutex);
         va_start(args,format);
         vsnprintf(buf,1024,format,args);
         va_end(args);
 
-        tm=localtime((time_t*)&time_now);
+        t=(time_t)time_now;
+        tm=localtime(&t);
         fprintf(logfp,"%02d.%02d.%02d %02d:%02d:%02d [%03d-%02d]: %s\n",
 		tm->tm_mday,tm->tm_mon+1,tm->tm_year-100,tm->tm_hour,tm->tm_min,tm->tm_sec,areaID,areaM,
 		buf);
@@ -154,9 +160,11 @@ int init_log(void)
 {
 	char buf[80];
 	struct tm *tm;
+	time_t t;
 
 	if (demon) {
-		tm=localtime((time_t*)&time_now);
+		t=(time_t)time_now;
+		tm=localtime(&t);
 		logday=tm->tm_mday;
 		
 		sprintf(buf,"%02d_%02d_%02d.log",tm->tm_year%100,tm->tm_mon+1,tm->tm_mday);
@@ -192,8 +200,9 @@ void exit_log(void)
 void reinit_log(void)
 {
 	struct tm *tm;
+	time_t t=(time_t)time_now;
 	
-	tm=localtime((time_t*)&time_now);
+	tm=localtime(&t);
 	if (demon && logday!=tm->tm_mday) {
 		xlog("switching logfiles - last entry in old log");
 		pthread_mutex_lock(&log_mutex);

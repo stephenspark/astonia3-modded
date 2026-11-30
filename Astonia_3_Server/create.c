@@ -70,7 +70,7 @@ void protect(void *mem,unsigned int size)
 	void *ptr;
 	unsigned int len,off;
 
-	ptr=(void*)((unsigned int)(((unsigned char*)(mem)+PAGESIZE-1))&(~(PAGESIZE-1)));
+	ptr=(void*)(((uintptr_t)((unsigned char*)(mem)+PAGESIZE-1))&(~((uintptr_t)(PAGESIZE-1))));
 	off=(char*)(ptr)-(char*)(mem);
 	len=(size-off)&(~(PAGESIZE-1));
 

@@ -16,6 +16,8 @@
  * Initial revision
  */
 
+#include <stdint.h>
+
 #define VERSION	 0x030100
 
 #define TICKS		24

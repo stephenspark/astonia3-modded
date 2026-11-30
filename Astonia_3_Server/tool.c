@@ -63,6 +63,43 @@
 #include "tool.h"
 #include "shrine.h"
 #include "military.h"
+
+int exp_multiplier = DEFAULT_EXP_MULTIPLIER;
+int gold_multiplier = DEFAULT_GOLD_MULTIPLIER;
+int military_multiplier = DEFAULT_MILITARY_MULTIPLIER;
+int skill_max = DEFAULT_SKILL_MAX;
+int player_speed_bonus = DEFAULT_PLAYER_SPEED_BONUS;
+int auto_vip = DEFAULT_AUTO_VIP;
+
+static int parse_env_int(const char *name, int fallback, int min_val, int max_val)
+{
+	const char *val = getenv(name);
+	char *end = NULL;
+	long parsed;
+
+	if (!val || !*val) return fallback;
+	parsed = strtol(val, &end, 10);
+	if (end == val || *end != '\0') {
+		elog("Invalid integer for %s='%s', using default %d", name, val, fallback);
+		return fallback;
+	}
+	if (parsed < min_val) parsed = min_val;
+	if (parsed > max_val) parsed = max_val;
+	return (int)parsed;
+}
+
+void init_mod_config(void)
+{
+	exp_multiplier      = parse_env_int("EXP_MULTIPLIER",      DEFAULT_EXP_MULTIPLIER,      1, 10000);
+	gold_multiplier     = parse_env_int("GOLD_MULTIPLIER",     DEFAULT_GOLD_MULTIPLIER,     1, 10000);
+	military_multiplier = parse_env_int("MILITARY_MULTIPLIER", DEFAULT_MILITARY_MULTIPLIER, 1, 10000);
+	skill_max           = parse_env_int("SKILL_MAX",           DEFAULT_SKILL_MAX,          50, 10000);
+	player_speed_bonus  = parse_env_int("PLAYER_SPEED_BONUS",  DEFAULT_PLAYER_SPEED_BONUS,  0,  2000);
+	auto_vip            = parse_env_int("AUTO_VIP",            DEFAULT_AUTO_VIP,            0,     1);
+
+	xlog("Mod config: EXP_MULTIPLIER=%d GOLD_MULTIPLIER=%d MILITARY_MULTIPLIER=%d SKILL_MAX=%d PLAYER_SPEED_BONUS=%d AUTO_VIP=%d",
+	     exp_multiplier, gold_multiplier, military_multiplier, skill_max, player_speed_bonus, auto_vip);
+}
 #include "prof.h"
 #include "act.h"
 #include "poison.h"
@@ -1124,8 +1161,8 @@ int add_spell(int cn,int driver,int duration,char *name)
 
         it[in].driver=driver;
 
-	*(signed long*)(it[in].drdata)=ticker+duration;
-	*(signed long*)(it[in].drdata+4)=ticker;
+	*(int32_t*)(it[in].drdata)=ticker+duration;
+	*(int32_t*)(it[in].drdata+4)=ticker;
 
 	it[in].carried=cn;
 
@@ -1208,7 +1245,7 @@ int look_item(int cn,struct item *in)
 			((*(unsigned short*)(in->drdata+5))*2)/60/60,(((*(unsigned short*)(in->drdata+5))*2)/60)%60,((*(unsigned short*)(in->drdata+5))*2)%60);
 	}
 	/*if (IDR_ISSPELL(in->driver)) {
-		log_char(cn,LOG_SYSTEM,0,"Duration: %.2f minutes.",(*(unsigned long*)(in->drdata)-ticker)/TICKS/60.0);
+		log_char(cn,LOG_SYSTEM,0,"Duration: %.2f minutes.",(*(uint32_t*)(in->drdata)-ticker)/TICKS/60.0);
 	}*/
 
 	if ((in->sprite>=59200 && in->sprite<59299) || in->sprite==59474) {	// gold item
@@ -1929,41 +1966,41 @@ int lowhi_random(int val)
 int create_spell_timer(int cn,int in,int pos)
 {
 	switch(it[in].driver) {
-		case IDR_BLESS:		create_show_effect(EF_BLESS,cn,*(signed long*)(it[in].drdata+4),*(signed long*)(it[in].drdata),0,it[in].mod_value[0]);
-					set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_BLESS:		create_show_effect(EF_BLESS,cn,*(int32_t*)(it[in].drdata+4),*(int32_t*)(it[in].drdata),0,it[in].mod_value[0]);
+					set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
-		case IDR_WARCRY:	create_show_effect(EF_WARCRY,cn,*(signed long*)(it[in].drdata+4),*(signed long*)(it[in].drdata),0,0);
-					set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_WARCRY:	create_show_effect(EF_WARCRY,cn,*(int32_t*)(it[in].drdata+4),*(int32_t*)(it[in].drdata),0,0);
+					set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
-		case IDR_FREEZE:	create_show_effect(EF_FREEZE,cn,*(signed long*)(it[in].drdata+4),*(signed long*)(it[in].drdata),0,0);
-					set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_FREEZE:	create_show_effect(EF_FREEZE,cn,*(int32_t*)(it[in].drdata+4),*(int32_t*)(it[in].drdata),0,0);
+					set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
-		case IDR_FLASH:		set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_FLASH:		set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
 		case IDR_ARMOR:
 		case IDR_WEAPON:
 		case IDR_HP:
-		case IDR_MANA:		set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_MANA:		set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
-		case IDR_POTION_SP:	create_show_effect(EF_POTION,cn,*(signed long*)(it[in].drdata+4),*(signed long*)(it[in].drdata),0,it[in].mod_value[0]);
-					set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_POTION_SP:	create_show_effect(EF_POTION,cn,*(int32_t*)(it[in].drdata+4),*(int32_t*)(it[in].drdata),0,it[in].mod_value[0]);
+					set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
 
-		case IDR_CURSE:		create_show_effect(EF_CURSE,cn,*(signed long*)(it[in].drdata+4),*(signed long*)(it[in].drdata),0,-it[in].mod_value[0]);
-					set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_CURSE:		create_show_effect(EF_CURSE,cn,*(int32_t*)(it[in].drdata+4),*(int32_t*)(it[in].drdata),0,-it[in].mod_value[0]);
+					set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
 
 		case IDR_POISON0:
 		case IDR_POISON1:
 		case IDR_POISON2:
-		case IDR_POISON3:	set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_POISON3:	set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					set_timer(ticker+TICKS,poison_callback,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
 		case IDR_NONOMAGIC:
 		case IDR_FIRERING:	
 		case IDR_INFRARED:	
 		case IDR_OXYGEN:
-		case IDR_UWTALK:	set_timer(*(unsigned long*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
+		case IDR_UWTALK:	set_timer(*(uint32_t*)(it[in].drdata),remove_spell,cn,in,pos,ch[cn].serial,it[in].serial);
 					break;
 	}
 	return 1;

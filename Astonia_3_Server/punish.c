@@ -29,7 +29,8 @@ void list_punishment(int rID,struct punishment *pun,int cID,int date,int ID)
 
 	lookup_ID(name,cID);
 	
-	tm=localtime((void*)&date);
+	time_t t=(time_t)date;
+	tm=localtime(&t);
 
 	tell_chat(0,rID,1,"P%d: Level: %d, Exp: %d, Karma: %d, Creator: %s, Date: %02d/%02d/%04d %02d:%02d:%02d, Reason: %s",
 		  ID,
