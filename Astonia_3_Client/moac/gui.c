@@ -1269,6 +1269,11 @@ static void display_screen(void)
         dd_copysprite(200+rm2,734+3*10-2,5+3,DDFX_NLIGHT,DD_NORMAL);
 
 	sprintf(time_text,"%02d:%02d Astonia Standard Time",h,m);
+        {
+                int cmn = mapmn(MAPDX/2, MAPDY/2);
+                int indoor = (map[cmn].flags & CMF_UNDERWATER) ? 1 : (map[cmn].rlight < 10 && (h >= 7 && h < 19) ? 1 : 0);
+                hd_set_environment(indoor, h);
+        }
 }
 
 static void display_text(void)
@@ -1629,7 +1634,9 @@ static void display(void)
 	} else {
 		dd_more_clip(dot[DOT_MTL].x,dot[DOT_MTL].y,dot[DOT_MBR].x,dot[DOT_MBR].y);
 	}
+        { extern int x_offset; hd_begin_world_pass(x_offset); }
         display_game();
+        hd_end_world_pass();
         dd_pop_clip();
 
         display_screen();
@@ -2176,6 +2183,11 @@ static void set_cmd_states(void)
         set_cmd_key_states();
         set_map_values(map,tick);
 	set_mapadd(-map[mapmn(MAPDX/2,MAPDY/2)].xadd,-map[mapmn(MAPDX/2,MAPDY/2)].yadd);
+	{
+		extern float hd_plr_fxadd, hd_plr_fyadd;
+		int cmn = mapmn(MAPDX/2, MAPDY/2);
+		hd_set_cam_subpixel(-(hd_plr_fxadd - (float)map[cmn].xadd), -(hd_plr_fyadd - (float)map[cmn].yadd));
+	}
 
         // update
         if (update_skltab) { set_skltab(); update_skltab=0; }
@@ -2272,11 +2284,13 @@ static void set_cmd_states(void)
 	if (mousex>=704 && mousex<=723 && mousey>=7 && mousey<=18) butsel=BUT_EXIT;
 	if (mousex>=643 && mousex<=650 && mousey>=53 && mousey<=60) butsel=BUT_NOLOOK;
 
-        // hit map
+        // hit map (unproject mouse through hardware camera zoom)
         if (!hitsel[0] && butsel==-1 && ((mousex>=dot[DOT_MTL].x && mousey>=dot[DOT_MTL].y && mousex<dot[DOT_MBR].x && mousey<dot[DOT_MBR].y) || (hd_widescreen && (mousex<0 || mousex>=800) && mousex>=-hd_widescreen_dx/2 && mousex<800+hd_widescreen_dx/2 && mousey>=0 && mousey<600))) {
-                if (vk_char) chrsel=get_near_char(mousex,mousey);
-                if (chrsel==-1 && vk_item) itmsel=get_near_item(mousex,mousey,CMF_USE|CMF_TAKE,csprite);
-                if (chrsel==-1 && itmsel==-1 &&!vk_char && (!vk_item || csprite)) mapsel=get_near_ground(mousex,mousey);
+                int wmx=mousex, wmy=mousey;
+                hd_unproject_world(mousex,mousey,&wmx,&wmy);
+                if (vk_char) chrsel=get_near_char(wmx,wmy);
+                if (chrsel==-1 && vk_item) itmsel=get_near_item(wmx,wmy,CMF_USE|CMF_TAKE,csprite);
+                if (chrsel==-1 && itmsel==-1 &&!vk_char && (!vk_item || csprite)) mapsel=get_near_ground(wmx,wmy);
 
                 if (mapsel!=-1 || itmsel!=-1 || chrsel!=-1)  butsel=BUT_MAP;
         }
@@ -3202,6 +3216,10 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 	switch (msg) {
 		case    WM_SYSKEYDOWN:
                 case 	WM_KEYDOWN:
+                        if (wparam==VK_F5) {
+                                hd_shader_mode = (hd_shader_mode + 2) % 3;
+                                return 0;
+                        }
                         if (wparam==VK_F6) {
                                 hd_interp_enabled = !hd_interp_enabled;
                                 if (!hd_interp_enabled) hd_subtick_alpha = 0.0f;
@@ -3237,6 +3255,8 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                                 if (wparam==VK_OEM_MINUS || wparam==VK_SUBTRACT) { sound_adjust_sfx_volume(-10); return 0; }
                                 if (wparam==VK_OEM_6) { sound_adjust_music_volume(10); return 0; }
                                 if (wparam==VK_OEM_4) { sound_adjust_music_volume(-10); return 0; }
+                                if (wparam=='0' || wparam==VK_NUMPAD0) { hd_reset_zoom(); return 0; }
+                                if (wparam=='R') { hd_reload_shaders(); return 0; }
                         }
 #ifdef EDITOR
                         if (editor) editor_keyproc(wparam);
@@ -3282,6 +3302,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         dd_window_to_logical((signed short int)LOWORD(lparam),(signed short int)HIWORD(lparam),&mousex,&mousey);
                         mousex -= x_offset;
                         mousey -= y_offset;
+                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 0)) return 0;
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
 #endif
@@ -3302,6 +3323,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
                         return 0;
 
                 case WM_LBUTTONDOWN:
+                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 1)) return 0;
                         vk_lbut=1;			
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3340,6 +3362,7 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			}
 			// fall through intended
 		case WM_LBUTTONUP:
+                        if (hd_show_overlay && hd_mouse_event(mousex + x_offset, mousey + y_offset, 2)) return 0;
                         vk_lbut=0;			
 #ifdef EDITOR
                         if (editor) return editor_mouseproc(msg);
@@ -3370,7 +3393,12 @@ LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg,WPARAM wparam, LPARAM lparam)
 			
 			delta+=(short)(HIWORD(wparam));
 
-			/* Context-aware mouse wheel: scroll chat log when hovering chat box */
+			/* Context-aware mouse wheel: Ctrl+Wheel zooms world camera; Wheel over chat scrolls chat */
+			if (GetKeyState(VK_CONTROL) & 0x8000) {
+				while (delta >= 120) { hd_adjust_zoom(0.10f); delta -= 120; }
+				while (delta <= -120) { hd_adjust_zoom(-0.10f); delta += 120; }
+				return 0;
+			}
 			if (mousex >= 225 && mousex <= 630 && mousey >= 432 && mousey <= 596) {
 				while (delta >= 120) { dd_text_lineup(); delta -= 120; }
 				while (delta <= -120) { dd_text_linedown(); delta += 120; }

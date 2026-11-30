@@ -17,6 +17,8 @@ extern int reduce_anim;
 // extern
 
 extern int playersprite_override;
+float hd_plr_fxadd = 0.0f;
+float hd_plr_fyadd = 0.0f;
 
 // is_..._sprite
 
@@ -2458,13 +2460,24 @@ void trans_csprite(int mn, struct map *cmap, int attick)
 
         if (cmap[mn].duration && cmap[mn].action==1) {
                 float fstep = (float)cmap[mn].step + (hd_interp_enabled ? hd_subtick_alpha : 0.0f);
+                float fx, fy;
                 if (fstep > (float)cmap[mn].duration) fstep = (float)cmap[mn].duration;
-                cmap[mn].xadd = (char)(int)floorf(20.0f * fstep * (float)dirxadd[cmap[mn].dir-1] / (float)cmap[mn].duration + 0.5f);
-                cmap[mn].yadd = (char)(int)floorf(10.0f * fstep * (float)diryadd[cmap[mn].dir-1] / (float)cmap[mn].duration + 0.5f);
+                fx = 20.0f * fstep * (float)dirxadd[cmap[mn].dir-1] / (float)cmap[mn].duration;
+                fy = 10.0f * fstep * (float)diryadd[cmap[mn].dir-1] / (float)cmap[mn].duration;
+                cmap[mn].xadd = (char)(int)floorf(fx + 0.5f);
+                cmap[mn].yadd = (char)(int)floorf(fy + 0.5f);
+                if (mn == mapmn(MAPDX/2, MAPDY/2)) {
+                        hd_plr_fxadd = fx;
+                        hd_plr_fyadd = fy;
+                }
         }
         else {
                 cmap[mn].xadd=0;
-                cmap[mn].yadd=0;		
+                cmap[mn].yadd=0;
+                if (mn == mapmn(MAPDX/2, MAPDY/2)) {
+                        hd_plr_fxadd = 0.0f;
+                        hd_plr_fyadd = 0.0f;
+                }
         }	
 }
 

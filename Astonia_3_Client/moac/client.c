@@ -827,6 +827,7 @@ void sv_gold(unsigned char *buf)
                 char pbuf[48];
                 snprintf(pbuf, sizeof(pbuf), "+%ug", new_gold - gold);
                 hd_spawn_popup(pbuf, 255, 215, 70, 400 + hd_widescreen_dx / 2, 235);
+                hd_record_rpg_gain(0, (int)(new_gold - gold));
         }
         gold = new_gold;
 }
@@ -853,6 +854,7 @@ void sv_exp(unsigned char *buf)
                 char pbuf[48];
                 snprintf(pbuf, sizeof(pbuf), "+%lu XP", new_exp - experience);
                 hd_spawn_popup(pbuf, 110, 235, 255, 400 + hd_widescreen_dx / 2, 218);
+                hd_record_rpg_gain((int)(new_exp - experience), 0);
         }
         experience = new_exp;
         update_skltab = 1;

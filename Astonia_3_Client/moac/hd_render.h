@@ -1,33 +1,50 @@
 #ifndef ASTONIA_HD_RENDER_H
 #define ASTONIA_HD_RENDER_H
 
-#include <SDL.h>
-
-/* Global remaster runtime toggles (hot-toggleable in-game!) */
+/* Global remaster runtime toggles (owned by Rust crate astonia_render, hot-toggleable in-game!) */
 extern int hd_sprites_enabled;   /* F10: HD gfx_hd/ PNG overrides + real-time 2x edge-aware upscaler */
-extern int hd_fonts_enabled;     /* F8:  Crisp TrueType GDI glyph atlas vs classic bitmap font */
+extern int hd_fonts_enabled;     /* F8:  Classic bitmap GPU font (default 0) vs TrueType GDI atlas (1) */
 extern int hd_widescreen;        /* F9:  True 16:9 widescreen viewport vs classic 4:3 */
-extern int hd_interp_enabled;    /* F6:  Smooth 60-144 FPS sub-tick interpolation */
-extern int hd_show_fps;          /* F7:  Live FPS & remaster telemetry corner pill */
-extern int hd_show_overlay;      /* F12: In-game Remaster Settings overlay */
+extern int hd_interp_enabled;    /* F6:  Smooth 60-120 FPS sub-tick interpolation */
+extern int hd_show_fps;          /* F7:  Live FPS, GPU backend & zoom telemetry corner pill */
+extern int hd_show_overlay;      /* F12: In-game interactive Remaster & Shader Settings panel */
 extern float hd_subtick_alpha;   /* 0.0..1.0 fractional progress between 24Hz server ticks */
 extern int hd_widescreen_dx;     /* Extra horizontal logical pixels in widescreen mode (0 in 4:3) */
+extern int hd_shader_mode;       /* F5:  2=Full (Bloom+CAS+Vig+Lights), 1=CAS Only, 0=Raw */
+extern float hd_zoom;            /* World camera zoom (0.75..2.0, Ctrl+Wheel / Ctrl+0) */
+extern int hd_underwater_flag;   /* 1 while drawing an underwater tile for caustic shader */
 
-/* Lifecycle */
-void hd_init(SDL_Renderer *ren, int max_sc);
+/* Lifecycle (attaches wgpu DX12/Vulkan directly to Win32 HWND — zero SDL2!) */
+int  hd_init(void *hwnd, int width, int height, int max_sc);
 void hd_shutdown(void);
-void hd_on_renderer_reset(SDL_Renderer *ren);
+void hd_resize(int width, int height);
+int  hd_reload_shaders(void);
 void hd_invalidate_sc(int sidx);
 void hd_invalidate_all_sprites(void);
 
-/* Frame lifecycle */
-void hd_set_viewport(SDL_Rect dst_rect, int log_w, int log_h);
+/* Frame, world-pass, dynamic lights, shadows, particles & interactive UI */
+void hd_set_viewport(int x, int y, int w, int h, int log_w, int log_h);
+void hd_begin_world_pass(int x_offset);
+void hd_end_world_pass(void);
+void hd_set_cam_subpixel(float fx, float fy);
+void hd_set_environment(int indoor, int hour);
+void hd_record_rpg_gain(int exp_delta, int gold_delta);
+void hd_add_light(float scrx, float scry, int x_offset, float radius,
+                  float r, float g, float b, float intensity, float flicker);
+void hd_spawn_particles(float scrx, float scry, int x_offset,
+                        float r, float g, float b, int count);
+void hd_draw_shadow(float scrx, float scry, float rx, float ry, float alpha,
+                    int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
+int  hd_mouse_event(int lx, int ly, int event); /* 0=move, 1=lbtn_down, 2=lbtn_up */
+void hd_adjust_zoom(float delta);
+void hd_reset_zoom(void);
+void hd_unproject_world(int mx, int my, int *out_x, int *out_y);
 void hd_begin_frame_if_needed(void);
 void hd_present(void);
 void hd_clear_frame(void);
 
 /* Sprite blitting (32-bit RGBA8888 GPU textures + gfx_hd/ overrides + 2x upscaler) */
-/* Must match struct apix in dd.c byte-for-byte */
+/* Must match struct apix in dd.c byte-for-byte (6 bytes) */
 typedef struct hd_apix_s {
 	unsigned char x;
 	unsigned char y;
@@ -63,7 +80,7 @@ void hd_draw_line(int fx, int fy, int tx, int ty, unsigned short color565,
 void hd_draw_pixel(int x, int y, unsigned short color565,
                    int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
 
-/* Crisp TrueType font rendering (Windows GDI ClearType atlas) + classic bitmap GPU fallback */
+/* GPU font rendering (classic bitmap atlas default + optional TrueType GDI atlas) */
 int hd_draw_text(int sx, int sy, unsigned short color565, int flags, const char *text,
                  int x_offset, int y_offset, int clipsx, int clipsy, int clipex, int clipey);
 int hd_draw_text_char(int sx, int sy, int c, unsigned short color565, int big_font,

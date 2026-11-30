@@ -45,6 +45,7 @@ int get_sink(int mn,struct map *cmap);
 #define DLC_POTION	6
 #define DLC_RAIN	7
 #define DLC_PULSE	8
+#define DLC_SHADOW	10
 #define DLC_PULSEBACK	9
 
 struct dl
@@ -69,14 +70,14 @@ int stat_dlsortcalls,stat_dlused;
 
 DL *dl_next(void)
 {
-        int d,diff;
+        int d; ptrdiff_t diff;
         DL *rem;
 
         if (dlused==dlmax) {
                 rem=dllist;
                 dllist=xrealloc(dllist,(dlmax+DL_STEP)*sizeof(DL),MEM_DL);
                 dlsort=xrealloc(dlsort,(dlmax+DL_STEP)*sizeof(DL *),MEM_DL);
-                diff=(unsigned char *)dllist-(unsigned char *)rem;
+                diff=(ptrdiff_t)((unsigned char *)dllist-(unsigned char *)rem);
                 for (d=0; d<dlmax; d++) dlsort[d]=(DL *)(((unsigned char *)(dlsort[d]))+diff);
                 for (d=dlmax; d<dlmax+DL_STEP; d++) dlsort[d]=&dllist[d];
                 dlmax+=DL_STEP;
@@ -130,6 +131,21 @@ DL *dl_next_set(int layer, int sprite, int scrx, int scry, int light)
 	ddfx->c3=0;
 	ddfx->shine=0;
 
+        return dl;
+}
+
+static DL *dl_call_shadow(int layer, int x, int y, int rx, int ry, int alpha100)
+{
+        DL *dl = dl_next();
+        dl->call = DLC_SHADOW;
+        dl->layer = layer;
+        dl->x = x;
+        dl->y = y;
+        dl->call_x1 = x;
+        dl->call_y1 = y;
+        dl->call_x2 = rx;
+        dl->call_y2 = ry;
+        dl->call_x3 = alpha100;
         return dl;
 }
 
@@ -379,6 +395,11 @@ void dl_play(void)
         int d,wasgrid,start;
 
 	start=GetTickCount();
+	{
+		extern int x_offset;
+		/* Subtle warm personal lantern aura around player */
+		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
+	}
         stat_dlsortcalls=0;
         stat_dlused=dlused;
         qsort(dlsort,dlused,sizeof(DL *),dl_qcmp);
@@ -390,7 +411,9 @@ void dl_play(void)
 #endif
 
                 if (dlsort[d]->call==0) {
-                        dd_copysprite_fx(&dlsort[d]->ddfx,dlsort[d]->x,dlsort[d]->y-dlsort[d]->h);			
+                        hd_underwater_flag = (dlsort[d]->ddfx.cb >= 80 && dlsort[d]->ddfx.sat >= 10) ? 1 : 0;
+                        dd_copysprite_fx(&dlsort[d]->ddfx,dlsort[d]->x,dlsort[d]->y-dlsort[d]->h);
+                        hd_underwater_flag = 0;			
                 } else {			
                         switch (dlsort[d]->call) {
                                 case DLC_STRIKE:
@@ -409,6 +432,19 @@ void dl_play(void)
 					break;
 				case DLC_POTION:
 					dd_draw_potion(dlsort[d]->call_x1,dlsort[d]->call_y1,dlsort[d]->call_x2,dlsort[d]->call_y2,dlsort[d]->call_x3);
+					break;
+				case DLC_SHADOW:
+					{
+						extern int x_offset, y_offset, clipsx, clipsy, clipex, clipey;
+						hd_draw_shadow(
+							(float)dlsort[d]->call_x1,
+							(float)dlsort[d]->call_y1,
+							(float)dlsort[d]->call_x2,
+							(float)dlsort[d]->call_y2,
+							(float)dlsort[d]->call_x3 / 100.0f,
+							x_offset, y_offset, clipsx, clipsy, clipex, clipey
+						);
+					}
 					break;
 				case DLC_RAIN:
 					dd_draw_rain(dlsort[d]->call_x1,dlsort[d]->call_y1,dlsort[d]->call_x2,dlsort[d]->call_y2,dlsort[d]->call_x3);
@@ -943,6 +979,11 @@ static void display_game_spells(void)
         float alpha;
 
 	start=GetTickCount();
+	{
+		extern int x_offset;
+		/* Subtle warm personal lantern aura around player */
+		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
+	}
 
         for (i=0; i<maxquick; i++) {
 
@@ -980,8 +1021,10 @@ static void display_game_spells(void)
 
 					case 1:	// shield
 						if (tick-ceffect[nr].shield.start<3) {
+							extern int x_offset;
 							dl=dl_next_set(GME_LAY,1002+tick-ceffect[nr].shield.start,scrx+map[mn].xadd,scry+map[mn].yadd+1,DDFX_NLIGHT);
 							if (!dl) { note("error in shield #1"); break; }
+							hd_add_light((float)(scrx+map[mn].xadd), (float)(scry+map[mn].yadd-18), x_offset, 95.0f, 0.42f, 0.56f, 1.0f, 0.65f, 0.35f);
 						}
                                                 break;
 
@@ -990,6 +1033,10 @@ static void display_game_spells(void)
                                                 y=scry+map[mn].yadd + sin(2*M_PI*(now%1000)/1000.0)*8;
                                                 dl=dl_next_set(GME_LAY,1006,x,y,DDFX_NLIGHT); // shade
 						if (!dl) { note("error in flash #1"); break; }
+                                                {
+                                                        extern int x_offset;
+                                                        hd_add_light((float)x, (float)(y-24), x_offset, 105.0f, 0.35f, 0.78f, 1.0f, 0.70f, 0.8f);
+                                                }
                                                 dl=dl_next_set(GME_LAY,1005,x,y,DDFX_NLIGHT); // small lightningball
 						if (!dl) { note("error in flash #2"); break; }
                                                 dl->h=50;
@@ -1020,6 +1067,11 @@ static void display_game_spells(void)
 						if (abs(x1-x2)+abs(y1-y2)>200) break;
 
                                                 // mn is target
+                                                {
+                                                        extern int x_offset;
+                                                        hd_add_light((float)x2, (float)(y2-18), x_offset, 125.0f, 0.40f, 0.85f, 1.0f, 0.95f, 1.0f);
+                                                        if (hd_subtick_alpha < 0.05f) hd_spawn_particles((float)x2, (float)(y2-18), x_offset, 0.45f, 0.88f, 1.0f, 6);
+                                                }
                                                 dl_call_strike(GME_LAY,x1,y1,h1,x2,y2,h2);
 						//addline("strike %d,%d to %d,%d",x1,y1,x2,y2);
                                                 break;
@@ -1037,6 +1089,14 @@ static void display_game_spells(void)
 								sprite=ceffect[nr].explode.base;
 							}
 	
+							{
+								extern int x_offset;
+								float fade = 1.0f - (float)(tick - ceffect[nr].explode.start) / 8.0f;
+								hd_add_light((float)x, (float)(y-10), x_offset, 155.0f, 1.0f, 0.48f, 0.14f, 1.15f * fade, 1.0f);
+								if (tick == ceffect[nr].explode.start && hd_subtick_alpha < 0.05f) {
+									hd_spawn_particles((float)x, (float)(y-14), x_offset, 1.0f, 0.55f, 0.16f, 14);
+								}
+							}
 							dl=dl_next_set(GME_LAY2,min(sprite+tick-ceffect[nr].explode.start,sprite+7),x,y-dx,DDFX_NLIGHT);
 	
 							if (!dl) { note("error in explosion #1"); break; }
@@ -1208,6 +1268,10 @@ static void display_game_spells2(void)
                                 dl=dl_next_set(GME_LAY,1007,x,y,DDFX_NLIGHT);      // shade
 				if (!dl) { note("error in fireball #1"); break; }
 				if (map[mn].flags&CMF_UNDERWATER) { dl->ddfx.cb=min(120,dl->ddfx.cb+80); dl->ddfx.sat=min(20,dl->ddfx.sat+10); }
+                                {
+                                        extern int x_offset;
+                                        hd_add_light((float)x, (float)(y-12), x_offset, 130.0f, 1.0f, 0.42f, 0.10f, 0.90f, 1.0f);
+                                }
                                 dl=dl_next_set(GME_LAY,1001,x,y,DDFX_NLIGHT);   // fireball
 				if (!dl) { note("error in fireball #2"); break; }
 				if (map[mn].flags&CMF_UNDERWATER) { dl->ddfx.cb=min(120,dl->ddfx.cb+80); dl->ddfx.sat=min(20,dl->ddfx.sat+10); }
@@ -1223,6 +1287,10 @@ static void display_game_spells2(void)
 
                                 dl=dl_next_set(GME_LAY,50281,x,y,DDFX_NLIGHT);      // shade
 				if (!dl) { note("error in edemonball #1"); break; }
+                                {
+                                        extern int x_offset;
+                                        hd_add_light((float)x, (float)(y-10), x_offset, 120.0f, 0.85f, 0.25f, 0.95f, 0.85f, 0.8f);
+                                }
                                 dl=dl_next_set(GME_LAY,50264,x,y,DDFX_NLIGHT);   // edemonball
 				if (!dl) { note("error in edemonball #2"); break; }
 				dl->h=10;
@@ -1452,6 +1520,11 @@ void display_game_map(struct map *cmap)
         int heightadd;
 
 	start=GetTickCount();
+	{
+		extern int x_offset;
+		/* Subtle warm personal lantern aura around player */
+		hd_add_light(400.0f, 258.0f, x_offset, 145.0f, 1.0f, 0.78f, 0.52f, 0.22f, 0.25f);
+	}
 
         for (i=0; i<maxquick; i++) {
 
@@ -1652,6 +1725,7 @@ void display_game_map(struct map *cmap)
 
                 // blit chars
                 if (cmap[mn].csprite) {
+                        dl_call_shadow(GND_LAY + 8, scrx + cmap[mn].xadd, scry + cmap[mn].yadd + 2, 13, 6, 38);
                         dl=dl_next_set(GME_LAY,cmap[mn].rc.sprite,scrx+cmap[mn].xadd,scry+cmap[mn].yadd,chrsel==mn?DDFX_BRIGHT:light);
 			if (!dl) { note("error in game #9"); continue; }
 			sink=get_sink(mn,cmap);

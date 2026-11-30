@@ -1,0 +1,30 @@
+[package]
+name = "astonia_render"
+version = "0.1.0"
+edition = "2021"
+description = "Modern Rust wgpu + WGSL shader renderer and cpal audio engine for Astonia 3"
+
+[lib]
+name = "astonia_render"
+crate-type = ["staticlib"]
+
+[dependencies]
+wgpu = "24.0"
+raw-window-handle = "0.6"
+pollster = "0.4"
+bytemuck = { version = "1.21", features = ["derive"] }
+png = "0.17"
+cpal = "0.15"
+hound = "3.5"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

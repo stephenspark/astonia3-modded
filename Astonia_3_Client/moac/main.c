@@ -1821,7 +1821,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,LPSTR lpCmdLine,
                 char buf[512];
                 dd_exit();
                 
-                sprintf(buf,"Can't Initialize SDL2 Renderer\n%s",DDERR);
+                sprintf(buf,"Can't Initialize Rust/wgpu Renderer\n%s",DDERR);
                 MessageBox(mainwnd,buf,"Error",MB_APPLMODAL|MB_OK|MB_ICONSTOP);
 
                 win_exit();                

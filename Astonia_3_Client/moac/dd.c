@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <math.h>
-#include <SDL.h>
+/* SDL2 removed: using Rust wgpu + cpal */
 #include <stdio.h>
 #include "main.h"
 #include "dd.h"
@@ -93,12 +93,9 @@ typedef struct dd_surface_s
 } DD_SURFACE;
 
 static DD_SURFACE *ddbs=NULL;
-static SDL_Window *sdl_win=NULL;
-static SDL_Renderer *sdl_renderer=NULL;
-static SDL_Texture *sdl_tex=NULL;
+static int gpu_ready=0;
 static int sdl_win_w=0, sdl_win_h=0;
-static int sdl_tex_linear=-1;
-static SDL_Rect sdl_dst_rect={0,0,800,600};
+static struct { int x, y, w, h; } sdl_dst_rect={0,0,800,600};
 static int sdl_fullscreen=0;
 static WINDOWPLACEMENT sdl_saved_wp={sizeof(WINDOWPLACEMENT)};
 static LONG sdl_saved_style=0;
@@ -167,7 +164,7 @@ extern int gfx_exit(void);
 
 static int dd_error(const char *txt, int err)
 {
-        sprintf(dderr,"%s : %s (%d)",txt,SDL_GetError(),err);
+        sprintf(dderr,"%s (%d)",txt,err);
         fail("%s",dderr);
         return -1;
 }
@@ -193,34 +190,18 @@ static void dd_update_dst_rect(int cw, int ch)
         sdl_dst_rect.y=(ch-dh)/2;
 }
 
-static int dd_recreate_sdl_renderer(int cw, int ch)
+static int dd_resize_gpu(int cw, int ch)
 {
-        int want_linear;
-
         if (!mainwnd || XRES<=0 || YRES<=0) return -1;
         if (cw<=0 || ch<=0) return 0;
 
-        hd_on_renderer_reset(NULL);
-        if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
-        if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
-        if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
-
-        sdl_win=SDL_CreateWindowFrom((const void *)mainwnd);
-        if (!sdl_win) return dd_error("SDL_CreateWindowFrom()",-1);
-
-        sdl_renderer=SDL_CreateRenderer(sdl_win,-1,SDL_RENDERER_ACCELERATED);
-        if (!sdl_renderer) {
-                sdl_renderer=SDL_CreateRenderer(sdl_win,-1,SDL_RENDERER_SOFTWARE);
-        }
-        if (!sdl_renderer) return dd_error("SDL_CreateRenderer()",-1);
-
         dd_update_dst_rect(cw,ch);
-
-        (void)want_linear;
         sdl_win_w=cw;
         sdl_win_h=ch;
-        { extern int max_systemcache; hd_init(sdl_renderer,max_systemcache); }
-        hd_set_viewport(sdl_dst_rect,XRES,YRES);
+        if (gpu_ready) {
+                hd_resize(cw,ch);
+                hd_set_viewport(sdl_dst_rect.x,sdl_dst_rect.y,sdl_dst_rect.w,sdl_dst_rect.h,XRES,YRES);
+        }
         return 0;
 }
 
@@ -228,7 +209,7 @@ void dd_on_resize(int w, int h)
 {
         if (w<=0 || h<=0 || !ddbs) return;
         if (w==sdl_win_w && h==sdl_win_h) return;
-        dd_recreate_sdl_renderer(w,h);
+        dd_resize_gpu(w,h);
 }
 
 void dd_window_to_logical(int wx, int wy, int *lx, int *ly)
@@ -353,7 +334,7 @@ void dd_toggle_widescreen(void)
                 ch = cr.bottom - cr.top;
                 if (cw > 0 && ch > 0) {
                         dd_update_dst_rect(cw, ch);
-                        hd_set_viewport(sdl_dst_rect, XRES, YRES);
+                        hd_set_viewport(sdl_dst_rect.x, sdl_dst_rect.y, sdl_dst_rect.w, sdl_dst_rect.h, XRES, YRES);
                 }
         }
 }
@@ -403,11 +384,7 @@ int dd_init(int width, int height)
         dd_vidmeminuse=0;
         sdl_fullscreen=(!dd_windowed) ? 1 : 0;
 
-        note("SDL2 renderer starting %s (%dx%d logical, RGB565)",dd_windowed?"WINDOWED":"BORDERLESS FULLSCREEN",XRES,YRES);
-
-        if ((SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO)==0) {
-                if (SDL_InitSubSystem(SDL_INIT_VIDEO)<0) return dd_error("SDL_InitSubSystem(VIDEO)",-1);
-        }
+        note("Rust wgpu renderer starting %s (%dx%d logical)",dd_windowed?"WINDOWED":"BORDERLESS FULLSCREEN",XRES,YRES);
 
         ddbs=(DD_SURFACE *)xcalloc(sizeof(DD_SURFACE),MEM_GLOB);
         if (!ddbs) return dd_error("alloc ddbs",-1);
@@ -422,20 +399,19 @@ int dd_init(int width, int height)
         if (cw<=0) cw=XRES*dd_scale;
         if (ch<=0) ch=YRES*dd_scale;
 
-        if (dd_recreate_sdl_renderer(cw,ch)==-1) return -1;
-
-        {
-                SDL_RendererInfo rinfo;
-                if (SDL_GetRendererInfo(sdl_renderer,&rinfo)==0) {
-                        note("SDL2 renderer backend: %s (%dx%d -> %dx%d @ %d,%d)",
-                             rinfo.name,XRES,YRES,sdl_dst_rect.w,sdl_dst_rect.h,sdl_dst_rect.x,sdl_dst_rect.y);
-                }
-        }
-
         if (dd_init_cache()==-1) return -1;
 
-        { extern int max_systemcache; hd_init(sdl_renderer,max_systemcache); }
-        hd_set_viewport(sdl_dst_rect,XRES,YRES);
+        dd_update_dst_rect(cw,ch);
+        sdl_win_w=cw;
+        sdl_win_h=ch;
+        {
+                extern int max_systemcache;
+                if (hd_init((void *)mainwnd,cw,ch,max_systemcache)!=0) {
+                        return dd_error("hd_init(wgpu)",-1);
+                }
+        }
+        gpu_ready=1;
+        hd_set_viewport(sdl_dst_rect.x,sdl_dst_rect.y,sdl_dst_rect.w,sdl_dst_rect.h,XRES,YRES);
 
         clippos=0;
         clipsx=-x_offset;
@@ -465,19 +441,13 @@ int dd_exit(void)
         ddcs_used=0;
         ddcs_total=0;
 
+        gpu_ready=0;
         hd_shutdown();
-        if (sdl_tex) { SDL_DestroyTexture(sdl_tex); sdl_tex=NULL; }
-        if (sdl_renderer) { SDL_DestroyRenderer(sdl_renderer); sdl_renderer=NULL; }
-        if (sdl_win) { SDL_DestroyWindow(sdl_win); sdl_win=NULL; }
 
         if (ddbs) {
                 if (ddbs->pixels) xfree(ddbs->pixels);
                 xfree(ddbs);
                 ddbs=NULL;
-        }
-
-        if (SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO) {
-                SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
 
         dd_vidmeminuse=0;
@@ -518,12 +488,13 @@ void dd_flip(void)
         ch=cr.bottom-cr.top;
         if (cw<=0 || ch<=0) return;
 
-        if (!sdl_renderer || cw!=sdl_win_w || ch!=sdl_win_h) {
-                if (dd_recreate_sdl_renderer(cw,ch)!=0) return;
+        if (!gpu_ready) return;
+        if (cw!=sdl_win_w || ch!=sdl_win_h) {
+                if (dd_resize_gpu(cw,ch)!=0) return;
         }
 
         dd_update_dst_rect(cw,ch);
-        hd_set_viewport(sdl_dst_rect,XRES,YRES);
+        hd_set_viewport(sdl_dst_rect.x,sdl_dst_rect.y,sdl_dst_rect.w,sdl_dst_rect.h,XRES,YRES);
         hd_present();
 }
 

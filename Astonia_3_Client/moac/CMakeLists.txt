@@ -36,23 +36,14 @@ FetchContent_MakeAvailable(libpng)
 target_include_directories(png_static PUBLIC "${zlib_SOURCE_DIR}" "${zlib_BINARY_DIR}")
 add_dependencies(png_static zlibstatic)
 
-# --- SDL2 (static) ---
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(SDL_TEST OFF CACHE BOOL "" FORCE)
-set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
-FetchContent_Declare(
-    sdl2
-    URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-2.30.10.tar.gz
-)
-FetchContent_MakeAvailable(sdl2)
+# --- Rust wgpu + cpal static library (replaces SDL2 completely) ---
+set(RUST_RENDER_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../render_rs/target/release/astonia_render.lib")
 
 set(MOAC_SOURCES
     gui.c
     client.c
     skill.c
     dd.c
-    hd_render.c
     font.c
     gfx.c
     main.c
@@ -61,7 +52,6 @@ set(MOAC_SOURCES
     neuquant.c
     edit.c
     edit_tool.c
-    sound.c
     questlog.c
     resource.rc
 )
@@ -82,7 +72,6 @@ target_compile_definitions(moac PRIVATE
     _WINSOCK_DEPRECATED_NO_WARNINGS
     _USE_MATH_DEFINES
     NOMINMAX
-    SDL_MAIN_HANDLED
 )
 
 if(MSVC)
@@ -90,19 +79,28 @@ if(MSVC)
         /W1
         /wd4018 /wd4244 /wd4267 /wd4305 /wd4311 /wd4312 /wd4996
     )
-    # Place moac.exe directly alongside assets in Astonia_3_Client/moac/
     add_custom_command(TARGET moac POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:moac>" "${CMAKE_CURRENT_SOURCE_DIR}/moac.exe"
     )
 endif()
 
 target_link_libraries(moac PRIVATE
+    "${RUST_RENDER_LIB}"
     zlibstatic
     png_static
-    SDL2::SDL2-static
     ws2_32
     winmm
     comctl32
+    opengl32
+    ntdll
+    userenv
+    dbghelp
+    bcrypt
+    ole32
+    propsys
+    d3d12
+    dxgi
+    d3dcompiler
 )
 
 # Standalone .pak & sound.pak extractor / 2x HD upscaler
